@@ -890,7 +890,12 @@ function simulate(dt) {
   for (let i = gifts.length - 1; i >= 0; i--) {
     const { g, kind } = gifts[i];
     g.position.z += 15 * dt; g.rotation.set(-.45, Math.sin(game.time * 3 + i) * .55, 0);
-    if (g.position.distanceTo(p) < 2.3) {
+    // Height is hard to judge from this camera, so a blessing rises or sinks to meet him,
+    // drifts in when it is close, and is caught anywhere across his body and wings
+    const q = g.position, dx = p.x - q.x;
+    if (q.z > -34) q.y += (p.y - q.y) * ease(5, dt);
+    if (q.z > -16 && Math.abs(dx) < 5) q.x += dx * ease(3.5, dt);
+    if (Math.abs(q.z) < 2.6 && Math.abs(p.x - q.x) < 3.8) {
       bless(kind);
       removeGift(i);
     } else if (g.position.z > 14) removeGift(i);
