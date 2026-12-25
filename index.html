@@ -3,7 +3,7 @@
   PALADIN ANGEL - a luminous 3D shoot 'em up. Nothing is destroyed: every demon is healed.
 
   CONTROLS
-    Move        Arrow keys or WASD       (phone: drag anywhere)
+    Move        Arrow keys or WASD, across the whole screen (phone: drag anywhere)
     Holy light  Hold Space               (phone: automatic)
     Auto-fire   F, or the Auto button
     Pause       P or Escape, or the Pause button
@@ -125,8 +125,29 @@ const { MathUtils: M } = THREE;
 const rand = (a, b) => a + Math.random() * (b - a);
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 const C = hex => new THREE.Color(hex);
+const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- The curved world ----------
+   Game rules run on a flat plane: x is left/right, -z is up the screen. When drawn, everything is
+   wrapped around a giant cylinder, so land, clouds and demons roll towards the player over the horizon. */
+const BEND = 64, GROUND = -6;           // radius of the flight plane, and the land's height below it
+const curve = from => `{ vec3 w = mvPosition.xyz; if (w.y > -60.) {
+  w.y -= .75 * clamp(${from} - (${GROUND.toFixed(1)}), 0., 8.) * smoothstep(0., 34., -w.z);   // far things hug the land
+  float a = -w.z / ${BEND.toFixed(1)}, rr = ${BEND.toFixed(1)} + w.y;
+  mvPosition.y = rr * cos(a) - ${BEND.toFixed(1)}; mvPosition.z = -rr * sin(a); } }`;
+THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;',
+  `
+  #ifdef USE_INSTANCING
+    float baseY = (modelMatrix * instanceMatrix[3]).y;
+  #else
+    float baseY = modelMatrix[3].y;
+  #endif
+  mvPosition = modelMatrix * mvPosition; ${curve('baseY')} mvPosition = viewMatrix * mvPosition;`);
+THREE.ShaderLib.sprite.vertexShader = THREE.ShaderLib.sprite.vertexShader.replace('vec4 mvPosition = modelViewMatrix[ 3 ];',
+  `vec4 mvPosition = modelMatrix[ 3 ]; ${curve('modelMatrix[3].y')} mvPosition = viewMatrix * mvPosition;`);
+THREE.Frustum.prototype.intersectsObject = THREE.Frustum.prototype.intersectsSprite = () => true;  // culling would test the unbent positions
 
 /* ---------- Renderer, scene, camera ---------- */
 let renderer;
@@ -136,23 +157,32 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x4a4488, 45, 128);
+scene.fog = new THREE.Fog(0x4a4488, 42, 118);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
 const hemi = new THREE.HemisphereLight(0xdfe6ff, 0x4a4a90, 1.7);
 const sun = new THREE.DirectionalLight(0xffe2ae, 2.2);
 sun.position.set(-6, 14, 6);
 scene.add(hemi, sun);
 
-let camBack = 11, boundX = 9;
-const boundLow = -3, boundHigh = 4;
+scene.add(camera);                       // the sun and stars hang from the camera
+const HORIZON = .2;                      // share of the screen above the horizon
+const view = { x: 0, height: 24, back: 8, pitch: 1, sunY: 0 };
+let boundX = 9, boundTop = -12, boundLow = 8, home = 4;
 function resize() {
   const w = innerWidth, h = innerHeight, aspect = w / h, tall = aspect < 0.8;
   renderer.setSize(w, h, false);
   camera.aspect = aspect;
-  camera.fov = tall ? 68 : 60;
-  camBack = tall ? 15 : 11;
+  camera.fov = tall ? 56 : 52;
+  view.height = tall ? 30 : 24;
   camera.updateProjectionMatrix();
-  boundX = M.clamp(Math.tan(M.degToRad(camera.fov / 2)) * camBack * 1.42 * aspect * 0.95, 4, 10);
+  // Tilt the camera so the edge of the cylinder always sits at the same place on screen
+  const half = M.degToRad(camera.fov / 2), rise = BEND + view.height;
+  const edge = Math.acos((BEND + GROUND) / Math.hypot(rise, view.back)) - Math.atan(view.back / rise);
+  const above = Math.atan(Math.tan(half) * (1 - 2 * HORIZON));
+  view.pitch = edge + above; view.sunY = Math.tan(above) * 200;
+  boundX = M.clamp(view.height * Math.tan(half) * aspect - 1.5, 4, 12);
+  boundLow = view.back - view.height / Math.tan(view.pitch + half) - 5;
+  boundTop = boundLow - 21; home = boundLow - 3;
 }
 addEventListener('resize', resize);
 resize();
@@ -175,58 +205,102 @@ function glow(color, size, opacity = 1) {
 }
 
 /* ---------- Sky: night turns to dawn as souls are purified ---------- */
-const NIGHT = { top: C(0x0c1136), horizon: C(0x55478f), low: C(0x171c4c), cloud: C(0x6a74bd), sun: C(0xb9a0ff) };
-const DAWN  = { top: C(0x3a69bd), horizon: C(0xffd08c), low: C(0x5b78c4), cloud: C(0xb4c2ee), sun: C(0xffe9b0) };
-const skyU = { top: { value: C(0) }, horizon: { value: C(0) }, low: { value: C(0) } };
-const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 24), new THREE.ShaderMaterial({
-  uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
-  vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: `uniform vec3 top, horizon, low; varying vec3 d;
-    void main(){ float h = normalize(d).y;
-      vec3 c = h > 0. ? mix(horizon, top, smoothstep(0., .35, h)) : mix(horizon, low, smoothstep(0., .3, -h));
-      gl_FragColor = vec4(c, 1.);
+const NIGHT = { top: C(0x0c1136), horizon: C(0x55478f), land: C(0xc8c8de), cloud: C(0x9aa4e4), sun: C(0xb9a0ff) };
+const DAWN  = { top: C(0x3a69bd), horizon: C(0xffd08c), land: C(0xffffff), cloud: C(0xc6d1f5), sun: C(0xffe9b0) };
+const skyU = { top: { value: C(0) }, horizon: { value: C(0) }, edge: { value: 1 - 2 * HORIZON } };
+const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: skyU, depthWrite: false, depthTest: false, fog: false,
+  vertexShader: 'varying float h; void main(){ h = position.y; gl_Position = vec4(position.xy, 1., 1.); }',
+  fragmentShader: `uniform vec3 top, horizon; uniform float edge; varying float h;
+    void main(){ gl_FragColor = vec4(mix(horizon, top, smoothstep(0., 1., (h - edge) / (1. - edge))), 1.);
       #include <colorspace_fragment>
     }` }));
 sky.renderOrder = -10;
 scene.add(sky);
 
-const sunGlow = glow(0xffffff, 130, .7);
+const sunGlow = glow(0xffffff, 120, .7);
 sunGlow.material.fog = false;
-scene.add(sunGlow);
+camera.add(sunGlow);
 
 const starGeo = new THREE.BufferGeometry();
 starGeo.setAttribute('position', new THREE.Float32BufferAttribute(
-  Array.from({ length: 220 }, () => [rand(-200, 200), rand(4, 110), -230]).flat(), 3));
+  Array.from({ length: 160 }, () => [rand(-170, 170), rand(40, 110), -200]).flat(), 3));
 const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
   color: 0xffffff, size: 1.6, map: GLOW, transparent: true, depthWrite: false, fog: false }));
-scene.add(stars);
+camera.add(stars);
 
 let dawn = 0;
 function paintSky() {
-  for (const k of ['top', 'horizon', 'low']) skyU[k].value.lerpColors(NIGHT[k], DAWN[k], dawn);
+  for (const k of ['top', 'horizon']) skyU[k].value.lerpColors(NIGHT[k], DAWN[k], dawn);
   scene.fog.color.copy(skyU.horizon.value);
+  land.material.color.lerpColors(NIGHT.land, DAWN.land, dawn);
   cloudMat.color.lerpColors(NIGHT.cloud, DAWN.cloud, dawn);
   sunGlow.material.color.lerpColors(NIGHT.sun, DAWN.sun, dawn);
   sunGlow.material.opacity = .4 + dawn * .5;
   stars.material.opacity = 1 - dawn;
 }
 
-/* ---------- Sea of clouds ---------- */
-const SPAN = 170;
+/* ---------- The land: hills, forests, rivers and lit villages, painted once and tiled ---------- */
+const TILE = 84;
+function landTexture() {
+  const N = 1024, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), img = g.createImageData(N, N), d = img.data;
+  const layer = (cells, weight, out) => {              // smooth noise that repeats without a seam
+    const v = Float32Array.from({ length: cells * cells }, Math.random);
+    const steps = Array.from({ length: N }, (_, i) => { const t = i / N * cells, a = Math.floor(t), f = t - a; return [a, (a + 1) % cells, f * f * (3 - 2 * f)]; });
+    for (let y = 0, i = 0; y < N; y++) {
+      const [y0, y1, fy] = steps[y];
+      for (let x = 0; x < N; x++, i++) {
+        const [x0, x1, fx] = steps[x], a = v[y0 * cells + x0], b = v[y0 * cells + x1], e = v[y1 * cells + x0], h = v[y1 * cells + x1];
+        out[i] += weight * (a + (b - a) * fx + (e - a) * fy + (a - b - e + h) * fx * fy);
+      }
+    }
+  };
+  const high = new Float32Array(N * N), river = new Float32Array(N * N), wood = new Float32Array(N * N);
+  for (const [cells, w] of [[5, .5], [11, .26], [24, .14], [60, .07], [140, .03]]) layer(cells, w, high);
+  for (const [cells, w] of [[4, .62], [10, .28], [26, .1]]) layer(cells, w, river);
+  for (const [cells, w] of [[14, .5], [44, .3], [120, .2]]) layer(cells, w, wood);
+  const mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
+    const h = high[i], slope = (h - high[((y + 3) % N) * N + (x + 3) % N]) * 9;        // light from the upper left
+    const hill = step(.42, .66, h), lake = 1 - step(.31, .325, h), trees = step(.53, .57, wood[i]) * (1 - hill * .7);
+    const flow = (1 - step(.004, .011, Math.abs(river[i] - .5))) * (1 - step(.6, .68, h)), water = Math.max(lake, flow);
+    let R = mix(40, 92, hill), G_ = mix(62, 104, hill), B = mix(118, 168, hill);
+    R = mix(R, 24, trees * .75); G_ = mix(G_, 52, trees * .75); B = mix(B, 92, trees * .75);
+    const shade = Math.max(.45, Math.min(1.7, 1 + slope));
+    d[i * 4] = mix(R * shade, 66, water); d[i * 4 + 1] = mix(G_ * shade, 108, water); d[i * 4 + 2] = mix(B * shade, 184, water); d[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  for (let k = 0; k < 26; k++) {                       // villages still keeping their lamps lit
+    const x = rand(30, N - 30), y = rand(30, N - 30), at = (Math.floor(y) * N + Math.floor(x));
+    if (high[at] < .38 || high[at] > .58) continue;
+    for (let n = 0; n < 9; n++) { g.fillStyle = Math.random() < .7 ? '#ffd98a' : '#fff4d4'; g.fillRect(x + rand(-16, 16), y + rand(-12, 12), 3, 3); }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(252 / TILE, 168 / TILE); t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const land = mesh(new THREE.PlaneGeometry(252, 168, 1, 96).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: landTexture() }), 0, GROUND, -48);
+scene.add(land);
+
+/* ---------- Clouds drifting between the land and the Angel ---------- */
+const SPAN = 150;
 const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const puffs = [];
-for (let i = 0; i < 95; i++) {
-  const cx = rand(-95, 95), cz = rand(-140, 30), cy = rand(-17, -11), size = rand(2.5, 5.5);
-  for (let j = 0; j < 5; j++) puffs.push({
-    x: cx + rand(-1.5, 1.5) * size, y: cy + rand(-.2, .3) * size, z: cz + rand(-1, 1) * size, s: size * rand(.6, 1.15) });
+for (let i = 0; i < 46; i++) {
+  const cx = rand(-62, 62), cz = rand(-118, 30), cy = rand(-4.8, -3.7), size = rand(1.3, 2.6);
+  for (let j = 0; j < 6; j++) puffs.push({
+    x: cx + rand(-1.7, 1.7) * size, y: cy + rand(-.2, .25) * size, z: cz + rand(-.9, .9) * size, s: size * rand(.55, 1.1) });
 }
 const clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), cloudMat, puffs.length);
 clouds.frustumCulled = false;
 scene.add(clouds);
 const dummy = new THREE.Object3D();
-function moveClouds(dz) {
+function moveWorld(dz) {
+  land.material.map.offset.y = (land.material.map.offset.y + dz / TILE) % 1;
   puffs.forEach((p, i) => {
-    p.z += dz; if (p.z > 30) p.z -= SPAN;
+    p.z += dz * 1.08; if (p.z > 32) p.z -= SPAN;
     dummy.position.set(p.x, p.y, p.z);
     dummy.scale.set(p.s * 1.25, p.s * .62, p.s);
     dummy.updateMatrix(); clouds.setMatrixAt(i, dummy.matrix);
@@ -235,8 +309,8 @@ function moveClouds(dz) {
 }
 
 /* Streaks of wind rushing past: the sense of forward flight */
-const WIND = 70;
-const wind = Array.from({ length: WIND }, () => ({ x: rand(-26, 26), y: rand(-9, 9), z: rand(-110, 20) }));
+const WIND = 46;
+const wind = Array.from({ length: WIND }, () => ({ x: rand(-26, 26), y: rand(-7, 3), z: rand(-90, 24) }));
 const windGeo = new THREE.BufferGeometry();
 windGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(WIND * 6), 3));
 const windLines = new THREE.LineSegments(windGeo, new THREE.LineBasicMaterial({ color: 0xe6ebff, transparent: true, opacity: .32 }));
@@ -246,7 +320,7 @@ function moveWind(dz) {
   const a = windGeo.attributes.position;
   wind.forEach((w, i) => {
     w.z += dz * 1.7;
-    if (w.z > 20) { w.z -= 130; w.x = rand(-26, 26); w.y = rand(-9, 9); }
+    if (w.z > 25) { w.z -= 115; w.x = rand(-26, 26); w.y = rand(-7, 3); }
     a.setXYZ(i * 2, w.x, w.y, w.z); a.setXYZ(i * 2 + 1, w.x, w.y, w.z - 2.6);
   });
   a.needsUpdate = true;
@@ -286,7 +360,6 @@ function moveParticles(dt) {
 /* ---------- Shared shapes ---------- */
 const GOLD = C(0xffc95c), LIGHT = C(0xfff2c4), BLUE = C(0xa9ccff);
 const lambert = (color, emissive = 0, extra = {}) => new THREE.MeshLambertMaterial({ color, emissive, ...extra });
-const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
 
 // A feather lies flat, rooted at the origin and pointing backwards (+z)
 const featherShape = new THREE.Shape();
@@ -527,8 +600,8 @@ function poseArms() {
 }
 const aura = glow(0xc9dcff, 7, .2); aura.position.y = -.3;
 angel.add(aura);
-angel.scale.setScalar(.85);
-angel.position.set(0, 4, -20);
+angel.scale.setScalar(.66);
+angel.position.set(0, 0, -11);
 scene.add(angel);
 
 /* ---------- Corrupted souls ---------- */
@@ -544,9 +617,9 @@ batShape.moveTo(0, 0); batShape.lineTo(1.7, .7); batShape.lineTo(1.35, 0); batSh
 const batGeo = new THREE.ShapeGeometry(batShape);
 
 const TYPES = {
-  imp:    { hp: 1, r: 1.3, color: 0x6b1f5e },
-  wraith: { hp: 2, r: 1.3, color: 0x3d2478 },
-  brute:  { hp: 6, r: 2.1, color: 0x541a3c },
+  imp:    { hp: 1, r: 1.1, color: 0x8a2577 },
+  wraith: { hp: 2, r: 1.1, color: 0x5531a6 },
+  brute:  { hp: 6, r: 1.8, color: 0x74204f },
 };
 const enemies = [];
 function spawnEnemy(kind, group = null, off = null) {
@@ -583,7 +656,8 @@ function spawnEnemy(kind, group = null, off = null) {
   soul.visible = false;
 
   g.add(shell, soul, dark);
-  if (group) g.position.set(group.x + off.x, group.y, group.z + off.z);
+  g.scale.setScalar(.85); g.rotation.x = -.95;      // faces turned up towards the camera
+  if (group) g.position.set(group.x + off.x, 0, group.z + off.z);
   scene.add(g);
   enemies.push({ kind, T, g, group, off, shell, soul, soulWings, dark, mat, eyeMat, soulMat, ringMat, flaps, hp: T.hp,
     base: C(T.color), healed: -1, phase: rand(0, 6) });
@@ -600,7 +674,7 @@ const SHAPES = {                         // k counts from the middle: -2 -1 0 1 
   file:  k => ({ x: k * .75, z: k * 3.4 }),   // a slanted ribbon, used by sweeps
 };
 const OPENING = [['hold', 3], ['sweep', 3], ['hold', 5], ['sweep', 5]];
-const SWEEP = { from: -84, to: 4 };
+const SWEEP = { from: -84, to: 8 };
 function spawnGroup() {
   let [move, size] = OPENING[game.wave] || [Math.random() < .5 ? 'hold' : 'sweep', Math.random() < .5 ? 3 : 5];
   if (game.wave >= OPENING.length && game.streak >= 2) move = game.lastMove === 'hold' ? 'sweep' : 'hold';
@@ -612,8 +686,8 @@ function spawnGroup() {
   const roll = Math.random(), mid = (size - 1) / 2;
   const leader = game.souls >= 10 && roll < .3 ? 'brute' : game.souls >= 4 && roll < .7 ? 'wraith' : 'imp';
   const others = game.souls >= 20 && Math.random() < .3 ? 'wraith' : 'imp';
-  const gap = Math.min(3, boundX * .42) * (leader === 'brute' ? 1.2 : 1);
-  const group = { move, x: 0, y: rand(-1.5, 2.5), z: SWEEP.from, speed: (move === 'hold' ? 14 : 12.5) * (leader === 'brute' ? .8 : 1), size };
+  const gap = Math.min(2.9, boundX * .45) * (leader === 'brute' ? 1.2 : 1);
+  const group = { move, x: 0, z: SWEEP.from, speed: (move === 'hold' ? 12.5 : 11.5) * (leader === 'brute' ? .8 : 1), size };
   steerGroup(group, 0);
   groups.push(group);
   for (let k = -mid; k <= mid; k++) {
@@ -625,7 +699,6 @@ function spawnGroup() {
 function steerGroup(o, dt) {
   o.step = o.speed * (1 + Math.min(1, game.souls / 120) * .6) * dt;
   o.z += o.step;
-  if (o.z < -6) o.y += M.clamp(angel.position.y - o.y, -3, 3) * .6 * dt;     // the whole group settles to his height
   if (o.move === 'sweep') o.x = M.lerp(-2.6, 1.15, (o.z - SWEEP.from) / (SWEEP.to - SWEEP.from)) * boundX;
 }
 function removeEnemy(i) {
@@ -655,9 +728,9 @@ function fire() {
   g.add(new THREE.Mesh(G.wave, mercy ? waveMat.mercy : dawn ? waveMat.dawn : waveMat.plain));
   const s = glow(mercy ? BUFFS.mercy.color : 0xffc95c, dawn ? 6.5 : 4, dawn ? 1 : .6); s.position.z = -.9; g.add(s);
   if (dawn) { const echo = new THREE.Mesh(G.wave, mGoldWave); echo.position.z = .55; echo.scale.setScalar(.85); g.add(echo); }
-  g.position.set(p.x, p.y + .2, p.z - 2.4);
+  g.position.set(p.x, .2, p.z - 1.8); g.scale.setScalar(.8);
   scene.add(g);
-  waves.push({ g, vx: 0, vy: 0, size: 1, mercy, power: dawn ? 2 : 1, touched: new Set() });
+  waves.push({ g, vx: 0, size: 1, mercy, power: dawn ? 2 : 1, touched: new Set() });
   game.swing = 1; game.side *= -1;
 }
 const mGoldWave = new THREE.MeshBasicMaterial({ color: 0xffc84f, side: THREE.DoubleSide });
@@ -683,11 +756,11 @@ function pickBuff() {
   const pool = Object.keys(BUFFS).filter(k => k !== game.lastBuff && !active(k) && (k !== 'life' || game.lives < MAX_LIVES));
   return game.lastBuff = pool[Math.floor(Math.random() * pool.length)] || 'dawn';
 }
-function spawnGift(kind, x, y, z) {
+function spawnGift(kind, x, z) {
   const g = new THREE.Group();
   const emblem = emblems[kind].clone(); emblem.scale.setScalar(1.35);
   g.add(emblem, glow(BUFFS[kind].color, 4.8, .5));
-  g.position.set(M.clamp(x, -boundX, boundX), M.clamp(y, boundLow, boundHigh), z);
+  g.position.set(M.clamp(x, -boundX, boundX), 0, z);
   scene.add(g); gifts.push({ g, kind });
 }
 function removeGift(i) { const p = gifts[i]; scene.remove(p.g); p.g.children[1].material.dispose(); gifts.splice(i, 1); }
@@ -718,11 +791,11 @@ function animateBuffs(time, dt) {
   shellPulse = Math.max(0, shellPulse - dt * 2.5);
   shell.visible = on > 0;
   shell.position.copy(angel.position); shell.rotation.y = time * .5;
-  shell.scale.set(3.1, 2.3, 3.1).multiplyScalar(1 + shellPulse * .15);
+  shell.scale.set(2.2, 1.6, 2.2).multiplyScalar(1 + shellPulse * .15);
   mShell.opacity = on * (.13 + shellPulse * .3); mShellLines.opacity = on * (.38 + shellPulse * .5);
   mTrail.opacity += ((active('swift') ? .85 : 0) - mTrail.opacity) * ease(6, dt);
   if (active('swift')) for (const d of [-1, 1]) if (Math.random() < dt * 70)
-    spark(angel.position.x + d * rand(3.2, 4.6), angel.position.y + rand(-.2, .5), angel.position.z + 1, SWIFT, 0, 0, 24, .55);
+    spark(angel.position.x + d * rand(2.2, 3.2), angel.position.y + rand(-.2, .3), angel.position.z + 1, SWIFT, 0, 0, 24, .55);
   for (const el of $('buffs').children) el.lastChild.style.transform = `scaleX(${game.buffs[el.dataset.kind] / BUFFS[el.dataset.kind].time})`;
 }
 const SWIFT = C(BUFFS.swift.color);
@@ -771,6 +844,7 @@ function start() {
   while (gifts.length) removeGift(0);
   groups.length = 0;
   Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', stage: 0, gift: 14, vx: 0, vy: 0 });
+  dragX = -angel.position.x; dragY = angel.position.z - home;    // glide to the starting place
   hud(); play(); say(STAGES[0]);
 }
 function play() {
@@ -806,7 +880,7 @@ function purify(e, scored) {
   tone(n, .7, .07); tone(n * 1.5, .9, .035);
   const stage = Math.min(STAGES.length - 1, Math.floor(game.souls / 25));
   if (stage > game.stage) { game.stage = stage; say(STAGES[stage]); }
-  if (e.kind === 'brute') spawnGift(game.lives < 3 && Math.random() < .5 ? 'life' : pickBuff(), e.g.position.x, e.g.position.y, e.g.position.z);
+  if (e.kind === 'brute') spawnGift(game.lives < 3 && Math.random() < .5 ? 'life' : pickBuff(), e.g.position.x, e.g.position.z);
 }
 function hurt() {
   game.lives--; game.safe = 2.2; hud();
@@ -840,7 +914,7 @@ canvas.addEventListener('pointerdown', e => {
 });
 canvas.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return;
-  const unit = 2.9 * boundX / Math.min(innerWidth, 620);
+  const unit = 2.5 * view.height * Math.tan(M.degToRad(camera.fov / 2)) / innerHeight;   // he keeps pace with the finger
   dragX += (e.clientX - drag.x) * unit; dragY -= (e.clientY - drag.y) * unit;
   drag.x = e.clientX; drag.y = e.clientY;
 });
@@ -864,13 +938,14 @@ function steer(dt) {
   if (ix && iy) { ix *= .75; iy *= .75; }
   const k = ease(9, dt);
   const pace = active('swift') ? 1.5 : 1;
-  game.vx += (ix * 15 * pace - game.vx) * k; game.vy += (iy * 11 * pace - game.vy) * k;
+  game.vx += (ix * 15 * pace - game.vx) * k; game.vy += (iy * 14 * pace - game.vy) * k;
   // Dragging feeds a buffer that the Angel glides through smoothly
   const f = ease(16 * pace * pace, dt), mx = dragX * f, my = dragY * f;
   dragX -= mx; dragY -= my;
   const ox = p.x;
   p.x = M.clamp(p.x + game.vx * dt + mx, -boundX, boundX);
-  p.y = M.clamp(p.y + game.vy * dt + my, boundLow, boundHigh);
+  p.z = M.clamp(p.z - game.vy * dt - my, boundTop, boundLow);
+  p.y *= 1 - k;
   return M.clamp((p.x - ox) / Math.max(dt, .001) / 15, -1.3, 1.3);
 }
 
@@ -878,7 +953,6 @@ const MERCY = C(BUFFS.mercy.color);
 function simulate(dt) {
   game.time += dt; game.cool -= dt; game.spawn -= dt; game.safe -= dt; game.gift -= dt;
   const p = angel.position;
-  p.z *= 1 - ease(5, dt);
   const level = Math.min(1, game.souls / 120);
 
   let faded = false;
@@ -893,7 +967,7 @@ function simulate(dt) {
     game.spawn = spawnGroup() * M.lerp(.95, .5, level) * rand(.85, 1.15);
   }
   if (game.gift <= 0) {
-    spawnGift(game.lives < 3 ? 'life' : pickBuff(), rand(-boundX, boundX), rand(boundLow, boundHigh), -80);
+    spawnGift(game.lives < 3 ? 'life' : pickBuff(), rand(-boundX, boundX), -80);
     game.gift = rand(17, 24);
   }
 
@@ -909,15 +983,14 @@ function simulate(dt) {
     if (target) {
       const k = ease(9, dt);
       w.vx += (M.clamp((target.x - q.x) * 6, -9, 9) - w.vx) * k;
-      w.vy += (M.clamp((target.y - q.y) * 8, -26, 26) - w.vy) * k;
     }
-    q.x += w.vx * dt; q.y += w.vy * dt; q.z -= 58 * dt;
-    if (w.mercy) { w.size = Math.min(3, w.size + 4.5 * dt); w.g.scale.set(w.size, 1, 1 + (w.size - 1) * .5); }
-    let spent = q.z < -82;
+    q.x += w.vx * dt; q.z -= 50 * dt;
+    if (w.mercy) { w.size = Math.min(3, w.size + 4.5 * dt); w.g.scale.set(w.size * .8, .8, .8 + (w.size - 1) * .4); }
+    let spent = q.z < -54;                     // his light reaches as far as the horizon
     for (const e of enemies) {
       if (spent || e.healed >= 0 || w.touched.has(e)) continue;
       const d = e.g.position, reach = e.T.r + .8 * w.size;
-      if (Math.abs(d.z - q.z) < e.T.r + 40 * dt && Math.hypot(d.x - q.x, d.y - q.y) < reach) {
+      if (Math.abs(d.z - q.z) < e.T.r + 40 * dt && Math.abs(d.x - q.x) < reach) {
         w.touched.add(e); spent = !w.mercy; e.hp = Math.max(0, e.hp - w.power); e.kick = 1;
         burst(w.mercy ? d : q, w.mercy ? MERCY : LIGHT, 5 * w.power, 4);
         if (e.hp <= 0) purify(e, true); else tone(392, .18, .03);
@@ -928,16 +1001,14 @@ function simulate(dt) {
 
   for (let i = gifts.length - 1; i >= 0; i--) {
     const { g, kind } = gifts[i];
-    g.position.z += 15 * dt; g.rotation.set(-.45, Math.sin(game.time * 3 + i) * .55, 0);
-    // Height is hard to judge from this camera, so a blessing rises or sinks to meet him,
-    // drifts in when it is close, and is caught anywhere across his body and wings
-    const q = g.position, dx = p.x - q.x;
-    if (q.z > -34) q.y += (p.y - q.y) * ease(5, dt);
-    if (q.z > -16 && Math.abs(dx) < 5) q.x += dx * ease(3.5, dt);
-    if (Math.abs(q.z) < 2.6 && Math.abs(p.x - q.x) < 3.8) {
+    g.position.z += 13 * dt; g.rotation.set(-1.15, Math.sin(game.time * 3 + i) * .55, 0);
+    // Caught anywhere across his body and wings, and drifts in when it is close
+    const q = g.position, near = Math.hypot(p.x - q.x, p.z - q.z);
+    if (near < 5.5) { const k = ease(4, dt); q.x += (p.x - q.x) * k; q.z += (p.z - q.z) * k; }
+    if (Math.abs(p.z - q.z) < 1.9 && Math.abs(p.x - q.x) < 2.8) {
       bless(kind);
       removeGift(i);
-    } else if (g.position.z > 14) removeGift(i);
+    } else if (g.position.z > 24) removeGift(i);
   }
 
   for (const o of groups) steerGroup(o, dt);
@@ -963,19 +1034,19 @@ function simulate(dt) {
     if (e.group) {                             // hold formation, with a little life of its own
       q.z += e.group.step * (1 - e.kick * .5);
       q.x = e.group.x + e.off.x + Math.sin(e.phase * 1.3) * .18;
-      q.y = e.group.y + Math.sin(e.phase * 1.9) * .28;
+      q.y = Math.sin(e.phase * 1.9) * .3;
     }
     e.mat.color.lerpColors(LIGHT, e.base, M.lerp(.45, 1, e.hp / e.T.hp));
     e.shell.rotation.z = Math.sin(e.phase * 2) * .18 - (e.group?.move === 'sweep' ? .3 : 0);   // sweeping groups lean into their path
     e.shell.scale.setScalar(1 + e.kick * .18);
     e.flaps.forEach(f => f.rotation.y = Math.sin(e.phase * 11) * .6 * f.scale.x);
     if (e.kind === 'brute') e.shell.rotation.z = e.phase * .5;
-    if (active('aegis') && Math.abs(q.z) < e.T.r + 1.8 && Math.hypot(q.x - p.x, q.y - p.y) < e.T.r + 1.8) {
+    if (active('aegis') && Math.hypot(q.x - p.x, q.z - p.z) < e.T.r + 1.9) {
       shellPulse = 1; purify(e, true);         // the aura heals whoever touches it
-    } else if (game.safe <= 0 && Math.abs(q.z) < e.T.r + .5 && Math.hypot(q.x - p.x, q.y - p.y) < e.T.r + .45) {
+    } else if (game.safe <= 0 && Math.hypot(q.x - p.x, q.z - p.z) < e.T.r + .45) {
       purify(e, false); hurt();                // even a collision heals the demon
       if (game.mode !== 'play') return;
-    } else if (q.z > 16) removeEnemy(i);
+    } else if (q.z > 24) removeEnemy(i);
   }
 }
 
@@ -1022,25 +1093,20 @@ function animateAngel(time, dt, bank) {
   aura.material.opacity = radiant ? .7 : .18;
   aura.scale.setScalar(radiant ? 9 : 7);
   angel.visible = !(game.mode === 'play' && game.safe > 0 && game.time > 1.5 && Math.sin(time * 28) > .35);
-  if (Math.random() < dt * 16) spark(p.x + rand(-2.4, 2.4), p.y + rand(-.2, .3), p.z + 1.6, Math.random() < .3 ? GOLD : BLUE, 0, -.4, 13, .7);
+  if (Math.random() < dt * 16) spark(p.x + rand(-1.7, 1.7), p.y + rand(-.2, .2), p.z + 1.2, Math.random() < .3 ? GOLD : BLUE, 0, -.4, 13, .7);
 }
 
 function placeCamera(dt) {
-  const p = angel.position, k = ease(5, dt);
-  view.x += (p.x * .55 - view.x) * k; view.y += (p.y * .5 - view.y) * k;
-  // 45 degrees: as far above the Angel as behind it, looking ahead along the flight
-  camera.position.set(view.x, view.y + camBack, camBack);
-  camera.lookAt(view.x, view.y, -camBack * 1.2);
-  sky.position.copy(camera.position);
-  sunGlow.position.set(view.x * .9, camera.position.y + 8, -210);
-  stars.position.set(camera.position.x, camera.position.y, 0);
+  view.x += (angel.position.x * .22 - view.x) * ease(5, dt);
+  camera.position.set(view.x, view.height, view.back);
+  camera.rotation.set(-view.pitch, 0, 0);
+  sunGlow.position.set(0, view.sunY + 4, -200);
 }
-const view = { x: 0, y: 0 };
 
 /* ---------- Main loop ---------- */
 let last = performance.now(), clock = 0, flight = 1;
 function frame(now) {
-  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const dt = M.clamp((now - last) / 1000, 0, .05); last = now;
   if (game.mode !== 'pause') {
     clock += dt;
     flight += ((active('swift') && !CALM ? 1.6 : 1) - flight) * ease(3, dt);
@@ -1050,11 +1116,11 @@ function frame(now) {
     else {
       bank = Math.sin(clock * .8) * .35;
       angel.position.x += (Math.sin(clock * .8) * 1.5 - angel.position.x) * ease(2, dt);
-      angel.position.y += (4 + Math.sin(clock * 1.3) * .3 - angel.position.y) * ease(2, dt);
-      angel.position.z += (-20 - angel.position.z) * ease(2, dt);   // flies ahead, clear of the title text
+      angel.position.y += (Math.sin(clock * 1.3) * .4 - angel.position.y) * ease(2, dt);
+      angel.position.z += (boundTop + 1 - angel.position.z) * ease(2, dt);   // flies ahead, clear of the title text
     }
     dawn += (Math.min(1, game.souls / 100) - dawn) * ease(.8, dt);
-    paintSky(); moveClouds(fly * dt); moveWind(fly * dt); moveParticles(dt);
+    paintSky(); moveWorld(fly * dt); moveWind(fly * dt); moveParticles(dt);
     animateAngel(clock, dt, bank); animateBuffs(clock, dt); placeCamera(dt);
   }
   renderer.render(scene, camera);
