@@ -620,14 +620,15 @@ const batShape = new THREE.Shape();
 batShape.moveTo(0, 0); batShape.lineTo(1.7, .7); batShape.lineTo(1.35, 0); batShape.lineTo(1.0, -.35); batShape.lineTo(.75, -.1); batShape.lineTo(.4, -.5);
 const batGeo = new THREE.ShapeGeometry(batShape);
 
+const HARDER = 3;                        // demons toughen after each boss, up to this many times
 const TYPES = {
-  imp:    { hp: 1, r: 1.1, color: 0x8a2577 },
-  wraith: { hp: 2, r: 1.1, color: 0x5531a6 },
-  brute:  { hp: 6, r: 1.8, color: 0x74204f },
+  imp:    { hp: 1, grow: 1, r: 1.1, color: 0x8a2577 },
+  wraith: { hp: 2, grow: 1, r: 1.1, color: 0x5531a6 },
+  brute:  { hp: 6, grow: 2, r: 1.8, color: 0x74204f },
 };
 const enemies = [];
 function spawnEnemy(kind, group = null, off = null) {
-  const T = TYPES[kind], g = new THREE.Group(), shell = new THREE.Group(), soul = new THREE.Group();
+  const T = TYPES[kind], hp = T.hp + T.grow * Math.min(HARDER, game.bosses), g = new THREE.Group(), shell = new THREE.Group(), soul = new THREE.Group();
   const mat = lambert(T.color, 0x2b0828, { flatShading: true, side: THREE.DoubleSide });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4d });
   const add = (geo, x, y, z, rx = 0, rz = 0) => { const m = mesh(geo, mat, x, y, z); m.rotation.set(rx, 0, rz); shell.add(m); return m; };
@@ -663,7 +664,7 @@ function spawnEnemy(kind, group = null, off = null) {
   g.scale.setScalar(.85); g.rotation.x = -.95;      // faces turned up towards the camera
   if (group) g.position.set(group.x + off.x, 0, group.z + off.z);
   scene.add(g);
-  enemies.push({ kind, T, g, group, off, shell, soul, soulWings, dark, mat, eyeMat, soulMat, ringMat, flaps, hp: T.hp,
+  enemies.push({ kind, T, g, group, off, shell, soul, soulWings, dark, mat, eyeMat, soulMat, ringMat, flaps, hp, maxHp: hp,
     base: C(T.color), healed: -1, phase: rand(0, 6) });
 }
 
@@ -908,7 +909,7 @@ function healBoss(power, at) {
   while (orbs.length) dissolveOrb(0);
   burst(q, GOLD, 70, 13); burst(q, LIGHT, 50, 8);
   SCALE.forEach((n, i) => setTimeout(() => tone(n, 1.4, .06), i * 110));
-  game.souls += BOSS.souls; hud(); reachStage();
+  game.souls += BOSS.souls; game.bosses++; hud(); reachStage();
   say('The Guardian is free', `${BOSS.souls} souls purified`);
   spawnGift('life', q.x, q.z);
   game.spawn = 2.5;
@@ -981,7 +982,7 @@ const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 
 /* ---------- Game state ---------- */
 const MAX_LIVES = 5;
-const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
+const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', bosses: 0, swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
 let auto = TOUCH, best = 0;
 try { best = +localStorage.getItem('paladin-angel-best') || 0; } catch {}
 
@@ -1011,7 +1012,7 @@ function start() {
   while (waves.length) removeWave(0);
   while (gifts.length) removeGift(0);
   groups.length = 0; resetBoss();
-  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', nextBoss: BOSS.first, bossIn: 0, stage: 0, gift: 14, vx: 0, vy: 0 });
+  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', nextBoss: BOSS.first, bossIn: 0, bosses: 0, stage: 0, gift: 14, vx: 0, vy: 0 });
   dragX = -angel.position.x; dragY = angel.position.z - home;    // glide to the starting place
   hud(); play(); say(STAGES[0]);
 }
@@ -1224,7 +1225,7 @@ function simulate(dt) {
       q.x = e.group.x + e.off.x + Math.sin(e.phase * 1.3) * .18;
       q.y = Math.sin(e.phase * 1.9) * .3;
     }
-    e.mat.color.lerpColors(LIGHT, e.base, M.lerp(.45, 1, e.hp / e.T.hp));
+    e.mat.color.lerpColors(LIGHT, e.base, M.lerp(.45, 1, e.hp / e.maxHp));
     e.shell.rotation.z = Math.sin(e.phase * 2) * .18 - (e.group?.move === 'sweep' ? .3 : 0);   // sweeping groups lean into their path
     e.shell.scale.setScalar(1 + e.kick * .18);
     e.flaps.forEach(f => f.rotation.y = Math.sin(e.phase * 11) * .6 * f.scale.x);
