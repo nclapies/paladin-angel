@@ -1,28 +1,734 @@
 <!DOCTYPE html>
+<!--
+  PALADIN ANGEL - a luminous 3D shoot 'em up. Nothing is destroyed: every demon is healed.
+
+  CONTROLS
+    Move        Arrow keys or WASD       (phone: drag anywhere)
+    Holy light  Hold Space               (phone: automatic)
+    Auto-fire   F, or the Auto button
+    Pause       P or Escape, or the Pause button
+    Sound       M, or the Sound button
+    Start       Enter, Space, or tap the button
+
+  Three.js is loaded from a CDN, so an internet connection is needed.
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141a3c">
 <title>Paladin Angel</title>
 <style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #141a3c; }
   body {
-    margin: 0;
-    min-height: 100vh;
-    display: grid;
-    place-content: center;
-    text-align: center;
-    padding: 24px;
-    box-sizing: border-box;
-    background: #14192b;
-    color: #f3ead2;
-    font-family: Georgia, serif;
+    color: #fdf6e3; font-family: "Palatino Linotype", Palatino, Georgia, serif;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
-  h1 { margin: 0 0 12px; font-size: clamp(2.2rem, 10vw, 4rem); color: #e9c46a; }
-  p { margin: 0; font-size: 1.125rem; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  [hidden] { display: none !important; }
+
+  #hud {
+    position: fixed; inset: 0; pointer-events: none;
+    padding: calc(14px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+             calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    text-shadow: 0 1px 6px #0b1030;
+  }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .label { font-size: 15px; color: #d5dcff; }
+  #score { font-size: 38px; line-height: 1; color: #ffdf8a; font-variant-numeric: tabular-nums; }
+  .right { text-align: right; }
+  #lives { display: flex; gap: 7px; justify-content: flex-end; margin-top: 8px; min-height: 18px; }
+  #lives i { width: 14px; height: 14px; background: #ffdf8a; transform: rotate(45deg); box-shadow: 0 0 10px #ffdf8a; }
+  #lives i.lost { background: transparent; border: 1.5px solid #8f9ad0; box-shadow: none; }
+  .tools { position: absolute; left: calc(16px + env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom)); display: flex; gap: 8px; }
+  .tools button {
+    pointer-events: auto; min-height: 44px; padding: 0 14px; border-radius: 22px; font: inherit; font-size: 15px;
+    color: #fdf6e3; background: rgba(16, 21, 56, .62); border: 1px solid rgba(213, 220, 255, .4); cursor: pointer;
+  }
+  .tools button[aria-pressed="true"] { border-color: #ffdf8a; color: #ffdf8a; }
+  #message {
+    position: absolute; left: 16px; right: 16px; top: 21%; text-align: center; font-size: clamp(20px, 5vw, 30px);
+    color: #fff3cf; opacity: 0; transition: opacity .5s;
+  }
+  #message.on { opacity: 1; }
+  #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle, transparent 35%, #a03a86 130%); }
+
+  #screen {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    text-align: center; padding: 24px 24px calc(9vh + env(safe-area-inset-bottom));
+    background: linear-gradient(rgba(13, 18, 50, .25), rgba(13, 18, 50, .1) 35%, rgba(13, 18, 50, .88) 78%);
+  }
+  #screen h1 { margin: 0 0 10px; font-weight: 400; font-size: clamp(42px, 11vw, 84px); line-height: 1; color: #ffdf8a; text-wrap: balance; }
+  #screen p { margin: 0 0 12px; max-width: 34em; font-size: 18px; line-height: 1.45; text-wrap: balance; }
+  #screen .keys { color: #d5dcff; font-size: 16px; }
+  #go {
+    margin-top: 8px; min-height: 52px; padding: 0 34px; border: 0; border-radius: 26px; cursor: pointer;
+    font: inherit; font-size: 20px; color: #1b2150; background: #ffdf8a;
+  }
+  #go:hover { background: #fff0bf; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 </style>
 </head>
 <body>
-  <h1>Paladin Angel</h1>
-  <p>The game is coming soon.</p>
+<div id="hud" hidden>
+  <div class="top">
+    <div><div class="label">Souls purified</div><div id="score">0</div></div>
+    <div class="right"><div class="label">Lives</div><div id="lives" role="img"></div></div>
+  </div>
+  <div id="message" role="status"></div>
+  <div class="tools">
+    <button id="bPause" type="button">Pause</button>
+    <button id="bAuto" type="button">Auto</button>
+    <button id="bSound" type="button">Sound</button>
+  </div>
+</div>
+<div id="flash"></div>
+<div id="screen">
+  <h1 id="title">Paladin Angel</h1>
+  <p id="text">Carry the dawn into the dark. Your sword wounds no one: its light frees demons from the devil's hold.</p>
+  <p class="keys" id="keys"></p>
+  <button id="go" type="button" disabled>Loading…</button>
+</div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const VERSION = '0.170.0';
+let THREE;
+try {
+  THREE = await import(`https://cdn.jsdelivr.net/npm/three@${VERSION}/build/three.module.min.js`)
+    .catch(() => import(`https://unpkg.com/three@${VERSION}/build/three.module.min.js`));
+} catch (e) { fail('The 3D library could not load. Check your connection, then reload the page.', e); }
+
+function fail(text, error) {
+  $('text').textContent = text; $('keys').textContent = ''; $('go').hidden = true;
+  throw error;
+}
+
+/* ---------- Helpers ---------- */
+const { MathUtils: M } = THREE;
+const rand = (a, b) => a + Math.random() * (b - a);
+const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
+const C = hex => new THREE.Color(hex);
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- Renderer, scene, camera ---------- */
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { fail('This browser could not start 3D graphics (WebGL). Try another browser.', e); }
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x4a4488, 45, 128);
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
+const hemi = new THREE.HemisphereLight(0xdfe6ff, 0x4a4a90, 1.7);
+const sun = new THREE.DirectionalLight(0xffe2ae, 2.2);
+sun.position.set(-6, 14, 6);
+scene.add(hemi, sun);
+
+let camBack = 11, boundX = 9;
+const boundLow = -3, boundHigh = 4;
+function resize() {
+  const w = innerWidth, h = innerHeight, aspect = w / h, tall = aspect < 0.8;
+  renderer.setSize(w, h, false);
+  camera.aspect = aspect;
+  camera.fov = tall ? 68 : 60;
+  camBack = tall ? 15 : 11;
+  camera.updateProjectionMatrix();
+  boundX = M.clamp(Math.tan(M.degToRad(camera.fov / 2)) * camBack * 1.42 * aspect * 0.95, 4, 10);
+}
+addEventListener('resize', resize);
+resize();
+
+/* ---------- Glow texture ---------- */
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.25, 'rgba(255,255,255,.55)');
+  r.addColorStop(.6, 'rgba(255,255,255,.12)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+const GLOW = glowTexture();
+function glow(color, size, opacity = 1) {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: GLOW, color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  s.scale.setScalar(size);
+  return s;
+}
+
+/* ---------- Sky: night turns to dawn as souls are purified ---------- */
+const NIGHT = { top: C(0x0c1136), horizon: C(0x55478f), low: C(0x171c4c), cloud: C(0x6a74bd), sun: C(0xb9a0ff) };
+const DAWN  = { top: C(0x3a69bd), horizon: C(0xffd08c), low: C(0x5b78c4), cloud: C(0xb4c2ee), sun: C(0xffe9b0) };
+const skyU = { top: { value: C(0) }, horizon: { value: C(0) }, low: { value: C(0) } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 24), new THREE.ShaderMaterial({
+  uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform vec3 top, horizon, low; varying vec3 d;
+    void main(){ float h = normalize(d).y;
+      vec3 c = h > 0. ? mix(horizon, top, smoothstep(0., .35, h)) : mix(horizon, low, smoothstep(0., .3, -h));
+      gl_FragColor = vec4(c, 1.);
+      #include <colorspace_fragment>
+    }` }));
+sky.renderOrder = -10;
+scene.add(sky);
+
+const sunGlow = glow(0xffffff, 130, .7);
+sunGlow.material.fog = false;
+scene.add(sunGlow);
+
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(
+  Array.from({ length: 220 }, () => [rand(-200, 200), rand(4, 110), -230]).flat(), 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+  color: 0xffffff, size: 1.6, map: GLOW, transparent: true, depthWrite: false, fog: false }));
+scene.add(stars);
+
+let dawn = 0;
+function paintSky() {
+  for (const k of ['top', 'horizon', 'low']) skyU[k].value.lerpColors(NIGHT[k], DAWN[k], dawn);
+  scene.fog.color.copy(skyU.horizon.value);
+  cloudMat.color.lerpColors(NIGHT.cloud, DAWN.cloud, dawn);
+  sunGlow.material.color.lerpColors(NIGHT.sun, DAWN.sun, dawn);
+  sunGlow.material.opacity = .4 + dawn * .5;
+  stars.material.opacity = 1 - dawn;
+}
+
+/* ---------- Sea of clouds ---------- */
+const SPAN = 170;
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const puffs = [];
+for (let i = 0; i < 95; i++) {
+  const cx = rand(-95, 95), cz = rand(-140, 30), cy = rand(-17, -11), size = rand(2.5, 5.5);
+  for (let j = 0; j < 5; j++) puffs.push({
+    x: cx + rand(-1.5, 1.5) * size, y: cy + rand(-.2, .3) * size, z: cz + rand(-1, 1) * size, s: size * rand(.6, 1.15) });
+}
+const clouds = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), cloudMat, puffs.length);
+clouds.frustumCulled = false;
+scene.add(clouds);
+const dummy = new THREE.Object3D();
+function moveClouds(dz) {
+  puffs.forEach((p, i) => {
+    p.z += dz; if (p.z > 30) p.z -= SPAN;
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.scale.set(p.s * 1.25, p.s * .62, p.s);
+    dummy.updateMatrix(); clouds.setMatrixAt(i, dummy.matrix);
+  });
+  clouds.instanceMatrix.needsUpdate = true;
+}
+
+/* Streaks of wind rushing past: the sense of forward flight */
+const WIND = 70;
+const wind = Array.from({ length: WIND }, () => ({ x: rand(-26, 26), y: rand(-9, 9), z: rand(-110, 20) }));
+const windGeo = new THREE.BufferGeometry();
+windGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(WIND * 6), 3));
+const windLines = new THREE.LineSegments(windGeo, new THREE.LineBasicMaterial({ color: 0xe6ebff, transparent: true, opacity: .32 }));
+windLines.frustumCulled = false;
+scene.add(windLines);
+function moveWind(dz) {
+  const a = windGeo.attributes.position;
+  wind.forEach((w, i) => {
+    w.z += dz * 1.7;
+    if (w.z > 20) { w.z -= 130; w.x = rand(-26, 26); w.y = rand(-9, 9); }
+    a.setXYZ(i * 2, w.x, w.y, w.z); a.setXYZ(i * 2 + 1, w.x, w.y, w.z - 2.6);
+  });
+  a.needsUpdate = true;
+}
+
+/* ---------- Particles of light ---------- */
+const MAXP = 500, parts = Array.from({ length: MAXP }, () => ({ life: 0 }));
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAXP * 3), 3));
+pGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MAXP * 3), 3));
+const pMesh = new THREE.Points(pGeo, new THREE.PointsMaterial({
+  size: .85, map: GLOW, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+pMesh.frustumCulled = false;
+scene.add(pMesh);
+let pNext = 0;
+function spark(x, y, z, color, vx, vy, vz, life) {
+  Object.assign(parts[pNext], { x, y, z, color, vx, vy, vz, life, max: life });
+  pNext = (pNext + 1) % MAXP;
+}
+function burst(p, color, count, speed) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, u = rand(-.4, 1), r = speed * rand(.4, 1);
+    spark(p.x, p.y, p.z, color, Math.cos(a) * r, u * r + 1.5, Math.sin(a) * r, rand(.5, 1.2));
+  }
+}
+function moveParticles(dt) {
+  const pos = pGeo.attributes.position, col = pGeo.attributes.color;
+  parts.forEach((p, i) => {
+    if (p.life <= 0) { col.setXYZ(i, 0, 0, 0); return; }
+    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    const f = Math.max(0, p.life / p.max);
+    pos.setXYZ(i, p.x, p.y, p.z); col.setXYZ(i, p.color.r * f, p.color.g * f, p.color.b * f);
+  });
+  pos.needsUpdate = col.needsUpdate = true;
+}
+
+/* ---------- Shared shapes ---------- */
+const GOLD = C(0xffc95c), LIGHT = C(0xfff2c4), BLUE = C(0xa9ccff);
+const lambert = (color, emissive = 0, extra = {}) => new THREE.MeshLambertMaterial({ color, emissive, ...extra });
+const mesh = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
+
+// A feather lies flat, rooted at the origin and pointing backwards (+z)
+const featherShape = new THREE.Shape();
+featherShape.moveTo(-.1, 0);
+featherShape.quadraticCurveTo(-.24, .6, 0, 1);
+featherShape.quadraticCurveTo(.24, .6, .1, 0);
+const featherGeo = new THREE.ShapeGeometry(featherShape, 6).rotateX(Math.PI / 2);
+
+/* ---------- The Angel ---------- */
+const angel = new THREE.Group();
+const mWhite = lambert(0xffffff, 0x4a5078), mGold = lambert(0xf2b843, 0x6b4310), mSkin = lambert(0xe9b48e, 0x40251a);
+const mHair = lambert(0x8a5226, 0x2a1608);
+const mBlade = new THREE.MeshBasicMaterial({ color: 0xfffbe6 });
+const mFeatherA = lambert(0xffffff, 0x555c8c, { side: THREE.DoubleSide });
+const mFeatherB = lambert(0xcfdcff, 0x3c4880, { side: THREE.DoubleSide });
+const mFeatherC = lambert(0xffe3a0, 0x6b4d1c, { side: THREE.DoubleSide });
+
+const body = new THREE.Group();
+body.rotation.x = -1.02;               // leaning into the flight, head forward
+body.add(
+  mesh(new THREE.CylinderGeometry(.36, .3, .85, 10), mWhite, 0, .35),
+  mesh(new THREE.CylinderGeometry(.31, .33, .14, 10), mGold, 0, -.08),
+  mesh(new THREE.CylinderGeometry(.3, .62, 1.5, 10), mWhite, 0, -.88),
+  mesh(new THREE.CylinderGeometry(.625, .65, .1, 10), mGold, 0, -1.63),
+  mesh(new THREE.SphereGeometry(.27, 14, 12), mSkin, 0, 1.04),
+  mesh(new THREE.SphereGeometry(.3, 14, 12), mHair, 0, 1.09, .06),
+  mesh(new THREE.SphereGeometry(.24, 10, 8), mGold, -.43, .68),
+  mesh(new THREE.SphereGeometry(.24, 10, 8), mGold, .43, .68));
+const halo = mesh(new THREE.TorusGeometry(.42, .045, 8, 32), new THREE.MeshBasicMaterial({ color: 0xffdf8a }), 0, .95, -1.0);
+halo.rotation.x = Math.PI / 2 - .5;
+const leftArm = mesh(new THREE.CapsuleGeometry(.1, .6, 4, 8), mWhite, -.55, .2, -.6);
+leftArm.rotation.set(-1.2, 0, .35);
+angel.add(body, halo, leftArm);
+
+function makeWing(side) {
+  const inner = new THREE.Group(), outer = new THREE.Group();
+  inner.position.set(side * .22, .42, -.1);
+  outer.position.x = side * 1.7;
+  inner.add(outer);
+  const N = 13;
+  for (let layer = 0; layer < 3; layer++) for (let i = 0; i < N; i++) {
+    const t = i / (N - 1), x = t * 3.3, parent = x < 1.7 ? inner : outer;
+    const f = new THREE.Mesh(featherGeo, [mFeatherB, mFeatherA, mFeatherC][layer]);
+    const len = (1.35 + 1.35 * t) * [1, .68, .3][layer];
+    f.scale.set([1.5, 1.35, 1.1][layer], 1, len);
+    f.position.set(side * (parent === inner ? x : x - 1.7), .05 * layer + .004 * i, -Math.sin(t * Math.PI * .8) * .6);
+    f.rotation.y = side * (.08 + 1.3 * t ** 1.5);
+    parent.add(f);
+  }
+  angel.add(inner);
+  return { inner, outer, side };
+}
+const wings = [makeWing(-1), makeWing(1)];
+
+// Sword arm: swings with every wave of light
+const arm = new THREE.Group();
+arm.position.set(.42, .28, -.55);
+const upper = mesh(new THREE.CapsuleGeometry(.1, .6, 4, 8), mWhite, 0, 0, -.35); upper.rotation.x = Math.PI / 2;
+const blade = mesh(new THREE.BoxGeometry(.24, .05, 2.3), mBlade, 0, 0, -2.25);
+const tip = mesh(new THREE.ConeGeometry(.17, .42, 4).rotateY(Math.PI / 4).scale(1, 1, .21).rotateX(-Math.PI / 2), mBlade, 0, 0, -3.6);
+const bladeGlow = glow(0xffdf8a, 2.6, .5); bladeGlow.position.z = -2.6;
+arm.add(upper, blade, tip, bladeGlow,
+  mesh(new THREE.BoxGeometry(.85, .13, .15), mGold, 0, 0, -1.08),
+  mesh(new THREE.CylinderGeometry(.065, .065, .42, 8).rotateX(Math.PI / 2), mGold, 0, 0, -.86));
+angel.add(arm);
+const aura = glow(0xffe4a0, 7, .3); aura.position.y = -.3;
+angel.add(aura);
+angel.scale.setScalar(.85);
+angel.position.set(0, 4, -20);
+scene.add(angel);
+
+/* ---------- Corrupted souls ---------- */
+const G = {
+  imp: new THREE.IcosahedronGeometry(.85, 0), hood: new THREE.SphereGeometry(.7, 9, 7),
+  tail: new THREE.ConeGeometry(.72, 2.4, 7).rotateX(-Math.PI / 2), brute: new THREE.DodecahedronGeometry(1.6, 0),
+  horn: new THREE.ConeGeometry(.2, .9, 5), spike: new THREE.ConeGeometry(.32, 1.2, 5), eye: new THREE.SphereGeometry(.15, 8, 6),
+  soul: new THREE.SphereGeometry(.42, 14, 12), ring: new THREE.TorusGeometry(.36, .05, 6, 24).rotateX(Math.PI / 2),
+  wave: new THREE.RingGeometry(1.0, 1.32, 20, 1, Math.PI * .14, Math.PI * .72).rotateX(-Math.PI / 2),
+};
+const batShape = new THREE.Shape();
+batShape.moveTo(0, 0); batShape.lineTo(1.7, .7); batShape.lineTo(1.35, 0); batShape.lineTo(1.0, -.35); batShape.lineTo(.75, -.1); batShape.lineTo(.4, -.5);
+const batGeo = new THREE.ShapeGeometry(batShape);
+
+const TYPES = {
+  imp:    { hp: 1, r: 1.3, speed: 15, color: 0x6b1f5e, track: .5 },
+  wraith: { hp: 2, r: 1.3, speed: 13, color: 0x3d2478, track: .25 },
+  brute:  { hp: 6, r: 2.1, speed: 9,  color: 0x541a3c, track: .35 },
+};
+const enemies = [];
+function spawnEnemy(kind) {
+  const T = TYPES[kind], g = new THREE.Group(), shell = new THREE.Group(), soul = new THREE.Group();
+  const mat = lambert(T.color, 0x2b0828, { flatShading: true, side: THREE.DoubleSide });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4d });
+  const add = (geo, x, y, z, rx = 0, rz = 0) => { const m = mesh(geo, mat, x, y, z); m.rotation.set(rx, 0, rz); shell.add(m); return m; };
+  const flaps = [];
+  let ex = .3, ey = .18, ez = .72;
+  if (kind === 'imp') {
+    add(G.imp, 0, 0, 0); add(G.horn, -.45, .85, 0, 0, .35); add(G.horn, .45, .85, 0, 0, -.35);
+    for (const s of [-1, 1]) { const w = add(batGeo, s * .5, .2, -.1); w.scale.x = s; flaps.push(w); }
+  } else if (kind === 'wraith') {
+    add(G.hood, 0, 0, 0); add(G.tail, 0, 0, -1.2);
+    add(G.horn, -.7, .1, -.1, 0, 1.2); add(G.horn, .7, .1, -.1, 0, -1.2); add(G.horn, 0, .8, 0);
+    ez = .6;
+  } else {
+    add(G.brute, 0, 0, 0);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; add(G.spike, -Math.sin(a) * 1.75, Math.cos(a) * 1.75, 0, 0, a); }
+    ex = .55; ey = .4; ez = 1.4;
+  }
+  for (const s of [-1, 1]) { const e = mesh(G.eye, eyeMat, s * ex, ey, ez); e.scale.setScalar(kind === 'brute' ? 1.8 : 1.2); shell.add(e); }
+  const dark = glow(0xc2379b, T.r * 4, .5);
+
+  // The healed soul hidden inside, revealed by purification
+  const soulMat = new THREE.MeshBasicMaterial({ color: 0xfffaf0, transparent: true, side: THREE.DoubleSide });
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd56e, transparent: true });
+  soul.add(mesh(G.soul, soulMat), mesh(G.ring, ringMat, 0, .72));
+  const soulWings = [-1, 1].map(s => {
+    const w = new THREE.Group(); w.position.set(s * .3, .1, 0);
+    for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(featherGeo, soulMat); f.scale.set(1.2, 1, 1.5 - i * .22); f.rotation.y = s * (1.65 - i * .38); f.position.y = i * .02; w.add(f); }
+    soul.add(w); return w;
+  });
+  soul.visible = false;
+
+  g.add(shell, soul, dark);
+  g.position.set(rand(-boundX, boundX) * .95, rand(boundLow, boundHigh), -88);
+  scene.add(g);
+  enemies.push({ kind, T, g, shell, soul, soulWings, dark, mat, eyeMat, soulMat, ringMat, flaps, hp: T.hp,
+    base: C(T.color), healed: -1, phase: rand(0, 6), sway: kind === 'wraith' ? rand(2.5, 4) : .6, speed: T.speed * rand(.9, 1.15) });
+}
+function removeEnemy(i) {
+  const e = enemies[i];
+  scene.remove(e.g);
+  for (const m of [e.mat, e.eyeMat, e.soulMat, e.ringMat, e.dark.material]) m.dispose();
+  enemies.splice(i, 1);
+}
+
+/* ---------- Waves of light and blessings ---------- */
+const waves = [], gifts = [];
+const waveMat = new THREE.MeshBasicMaterial({ color: 0xfff3c0, side: THREE.DoubleSide });
+function fire() {
+  const p = angel.position;
+  for (const a of game.radiance > 0 ? [-1, 0, 1] : [0]) {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(G.wave, waveMat));
+    const s = glow(0xffc95c, 4, .6); s.position.z = -.9; g.add(s);
+    g.position.set(p.x + a * .9, p.y + .2, p.z - 2.4);
+    scene.add(g);
+    waves.push({ g, vx: a * 6, vy: 0 });
+  }
+  game.swing = 1; game.side *= -1;
+}
+function removeWave(i) { const w = waves[i]; scene.remove(w.g); w.g.children[1].material.dispose(); waves.splice(i, 1); }
+
+const heartGeo = new THREE.OctahedronGeometry(.6, 0), starGeoGift = new THREE.TorusKnotGeometry(.42, .13, 48, 8, 2, 3);
+const healMat = lambert(0x9fd0ff, 0x4a7fc8), radMat = lambert(0xffd56e, 0xa87418);
+function spawnGift(kind, x, y, z) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(kind === 'heal' ? heartGeo : starGeoGift, kind === 'heal' ? healMat : radMat),
+        glow(kind === 'heal' ? 0x8cc4ff : 0xffd56e, 4.5, .75));
+  g.position.set(M.clamp(x, -boundX, boundX), M.clamp(y, boundLow, boundHigh), z);
+  scene.add(g); gifts.push({ g, kind });
+}
+function removeGift(i) { const p = gifts[i]; scene.remove(p.g); p.g.children[1].material.dispose(); gifts.splice(i, 1); }
+
+/* ---------- Sound ---------- */
+let audio, soundOn = true;
+function tone(freq, length = .5, volume = .06, type = 'sine', slide = 1) {
+  if (!soundOn || !audio) return;
+  const t = audio.currentTime, o = audio.createOscillator(), v = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
+  v.gain.setValueAtTime(0, t); v.gain.linearRampToValueAtTime(volume, t + .012); v.gain.exponentialRampToValueAtTime(.0001, t + length);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
+
+/* ---------- Game state ---------- */
+const MAX_LIVES = 5;
+const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, radiance: 0, swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
+let auto = TOUCH, best = 0;
+try { best = +localStorage.getItem('paladin-angel-best') || 0; } catch {}
+
+const STAGES = ['Push the light forward', 'The night is thinning', 'Hope rises over the clouds', 'The first gold of morning', 'The dawn is yours'];
+let messageTimer;
+function say(text) {
+  $('message').textContent = text; $('message').classList.add('on');
+  clearTimeout(messageTimer); messageTimer = setTimeout(() => $('message').classList.remove('on'), 2200);
+}
+function hud() {
+  $('score').textContent = game.souls;
+  $('lives').innerHTML = Array.from({ length: Math.max(3, game.lives) }, (_, i) => `<i class="${i < game.lives ? '' : 'lost'}"></i>`).join('');
+  $('lives').setAttribute('aria-label', `${game.lives} lives left`);
+}
+function show(title, text, button, keys = '') {
+  $('title').textContent = title; $('text').textContent = text; $('keys').textContent = keys; $('go').textContent = button;
+  $('screen').hidden = false; $('hud').hidden = true;
+}
+function start() {
+  while (enemies.length) removeEnemy(0);
+  while (waves.length) removeWave(0);
+  while (gifts.length) removeGift(0);
+  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, radiance: 0, stage: 0, gift: 14, vx: 0, vy: 0 });
+  hud(); play(); say(STAGES[0]);
+}
+function play() {
+  game.mode = 'play'; $('screen').hidden = true; $('hud').hidden = false; $('go').blur();
+  audio ??= new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+}
+function pause() {
+  if (game.mode !== 'play') return;
+  game.mode = 'pause'; clearKeys();
+  show('Paused', `${game.souls} ${game.souls === 1 ? 'soul' : 'souls'} purified so far.`, 'Continue');
+}
+function finish() {
+  game.mode = 'over'; clearKeys();
+  const record = game.souls > best;
+  if (record) { best = game.souls; try { localStorage.setItem('paladin-angel-best', best); } catch {} }
+  show('The light rests', `You freed ${game.souls} ${game.souls === 1 ? 'soul' : 'souls'}. ` +
+    (record ? 'That is your best flight yet.' : `Your best flight is ${best}.`), 'Fly again');
+  $('go').disabled = true; setTimeout(() => $('go').disabled = false, 700); // avoids an accidental restart
+}
+function go() {
+  if ($('go').disabled) return;
+  game.mode === 'pause' ? play() : start();
+}
+
+function purify(e, scored) {
+  e.healed = 0; e.soul.visible = true;
+  e.dark.material.color.set(0xffdf8a); e.dark.material.opacity = 1;
+  burst(e.g.position, GOLD, 14, 6); burst(e.g.position, LIGHT, 8, 3);
+  if (!scored) return;
+  game.souls++; hud();
+  const n = SCALE[game.souls % SCALE.length];
+  tone(n, .7, .07); tone(n * 1.5, .9, .035);
+  const stage = Math.min(STAGES.length - 1, Math.floor(game.souls / 25));
+  if (stage > game.stage) { game.stage = stage; say(STAGES[stage]); }
+  if (e.kind === 'brute') spawnGift(game.lives < 3 || Math.random() < .4 ? 'heal' : 'radiance', e.g.position.x, e.g.position.y, e.g.position.z);
+}
+function hurt() {
+  game.lives--; game.safe = 2.2; hud();
+  tone(196, .6, .12, 'triangle', .55);
+  $('flash').animate([{ opacity: CALM ? .3 : .75 }, { opacity: 0 }], { duration: 600 });
+  if (game.lives <= 0) finish();
+}
+
+/* ---------- Input ---------- */
+const keys = new Set();
+const MOVES = { ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1] };
+let drag = null, dragX = 0, dragY = 0;
+function clearKeys() { keys.clear(); drag = null; dragX = dragY = 0; }
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const onButton = e.target.closest?.('button');
+  if (MOVES[e.code] || (e.code === 'Space' && !onButton)) { e.preventDefault(); keys.add(e.code); }
+  if (e.repeat) return;
+  if ((e.code === 'Enter' || e.code === 'Space') && game.mode !== 'play' && !onButton) go();
+  if (e.code === 'KeyP' || e.code === 'Escape') game.mode === 'pause' ? play() : pause();
+  if (e.code === 'KeyF') toggleAuto();
+  if (e.code === 'KeyM') toggleSound();
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => document.hidden && pause());
+const canvas = renderer.domElement;
+canvas.addEventListener('pointerdown', e => {
+  if (drag) return;
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const unit = 2.9 * boundX / Math.min(innerWidth, 620);
+  dragX += (e.clientX - drag.x) * unit; dragY -= (e.clientY - drag.y) * unit;
+  drag.x = e.clientX; drag.y = e.clientY;
+});
+for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => { if (drag?.id === e.pointerId) drag = null; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+function toggleAuto() { auto = !auto; $('bAuto').setAttribute('aria-pressed', auto); }
+function toggleSound() { soundOn = !soundOn; $('bSound').setAttribute('aria-pressed', soundOn); }
+$('bAuto').setAttribute('aria-pressed', auto); $('bSound').setAttribute('aria-pressed', soundOn);
+$('bPause').onclick = pause;
+$('bAuto').onclick = e => { toggleAuto(); e.currentTarget.blur(); };
+$('bSound').onclick = e => { toggleSound(); e.currentTarget.blur(); };
+$('go').onclick = go;
+
+/* ---------- Simulation ---------- */
+function steer(dt) {
+  const p = angel.position;
+  let ix = 0, iy = 0;
+  for (const k of keys) if (MOVES[k]) { ix += MOVES[k][0]; iy += MOVES[k][1]; }
+  ix = M.clamp(ix, -1, 1); iy = M.clamp(iy, -1, 1);
+  if (ix && iy) { ix *= .75; iy *= .75; }
+  const k = ease(9, dt);
+  game.vx += (ix * 15 - game.vx) * k; game.vy += (iy * 11 - game.vy) * k;
+  // Dragging feeds a buffer that the Angel glides through smoothly
+  const f = ease(16, dt), mx = dragX * f, my = dragY * f;
+  dragX -= mx; dragY -= my;
+  const ox = p.x;
+  p.x = M.clamp(p.x + game.vx * dt + mx, -boundX, boundX);
+  p.y = M.clamp(p.y + game.vy * dt + my, boundLow, boundHigh);
+  return M.clamp((p.x - ox) / Math.max(dt, .001) / 15, -1.3, 1.3);
+}
+
+function simulate(dt) {
+  game.time += dt; game.cool -= dt; game.spawn -= dt; game.safe -= dt; game.gift -= dt;
+  const p = angel.position;
+  p.z *= 1 - ease(5, dt);
+  const level = Math.min(1, game.souls / 120);
+
+  if (game.radiance > 0) game.radiance -= dt;
+  if ((auto || keys.has('Space')) && game.cool <= 0) { fire(); game.cool = .24; }
+
+  if (game.spawn <= 0) {
+    const r = Math.random();
+    spawnEnemy(game.souls >= 10 && r < .13 ? 'brute' : game.souls >= 4 && r < .45 ? 'wraith' : 'imp');
+    game.spawn = M.lerp(1.15, .42, level) * rand(.75, 1.25);
+  }
+  if (game.gift <= 0) {
+    spawnGift(game.lives < 3 ? 'heal' : 'radiance', rand(-boundX, boundX), rand(boundLow, boundHigh), -80);
+    game.gift = rand(17, 24);
+  }
+
+  // Waves of light curve gently towards the nearest soul ahead
+  for (let i = waves.length - 1; i >= 0; i--) {
+    const w = waves[i], q = w.g.position;
+    let target = null, near = 30;
+    for (const e of enemies) {
+      if (e.healed >= 0) continue;
+      const ahead = q.z - e.g.position.z;
+      if (ahead > 0 && ahead < near && Math.abs(e.g.position.x - q.x) < 2.8) { near = ahead; target = e.g.position; }
+    }
+    if (target) {
+      const k = ease(9, dt);
+      w.vx += (M.clamp((target.x - q.x) * 6, -9, 9) - w.vx) * k;
+      w.vy += (M.clamp((target.y - q.y) * 8, -26, 26) - w.vy) * k;
+    }
+    q.x += w.vx * dt; q.y += w.vy * dt; q.z -= 58 * dt;
+    let spent = q.z < -82;
+    for (const e of enemies) {
+      if (spent || e.healed >= 0) continue;
+      const d = e.g.position, reach = e.T.r + .8;
+      if (Math.abs(d.z - q.z) < e.T.r + 40 * dt && Math.hypot(d.x - q.x, d.y - q.y) < reach) {
+        spent = true; e.hp--; e.kick = 1;
+        burst(q, LIGHT, 5, 4);
+        if (e.hp <= 0) purify(e, true); else tone(392, .18, .03);
+      }
+    }
+    if (spent) removeWave(i);
+  }
+
+  for (let i = gifts.length - 1; i >= 0; i--) {
+    const { g, kind } = gifts[i];
+    g.position.z += 15 * dt; g.rotation.y += 2.4 * dt;
+    if (g.position.distanceTo(p) < 2.3) {
+      burst(g.position, kind === 'heal' ? BLUE : GOLD, 24, 7);
+      if (kind === 'heal') {
+        if (game.lives < MAX_LIVES) { game.lives++; say('Healing light: one life restored'); } else say('Your light is already full');
+      } else { game.radiance = 9; say('Radiance: triple light'); }
+      hud(); [0, 2, 4].forEach((n, j) => setTimeout(() => tone(SCALE[n], .6, .07), j * 80));
+      removeGift(i);
+    } else if (g.position.z > 14) removeGift(i);
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i], q = e.g.position;
+    if (e.healed >= 0) {                       // purified: corruption melts away and the soul ascends
+      e.healed += dt;
+      const t = e.healed / 1.7, melt = Math.min(1, e.healed / .45);
+      e.mat.color.lerp(LIGHT, ease(12, dt)); e.mat.emissive.lerp(GOLD, ease(12, dt)); e.eyeMat.color.copy(LIGHT);
+      e.shell.scale.setScalar(Math.max(.001, (1 + .25 * Math.sin(melt * Math.PI)) * (1 - melt)));
+      e.soul.scale.setScalar(melt * (e.kind === 'brute' ? 2.1 : 1.45));
+      e.soulWings.forEach((w, j) => w.rotation.z = (j ? 1 : -1) * Math.sin(e.healed * 14) * .55);
+      q.y += (2 + 9 * t) * dt; q.z += 3 * dt;
+      const fade = M.clamp((1 - t) * 2, 0, 1);
+      e.soulMat.opacity = e.ringMat.opacity = fade; e.dark.material.opacity = fade * .9;
+      if (Math.random() < dt * 14) spark(q.x + rand(-.5, .5), q.y - .4, q.z, GOLD, 0, -1, 0, .8);
+      if (t >= 1) removeEnemy(i);
+      continue;
+    }
+    e.phase += dt;
+    e.kick = Math.max(0, (e.kick || 0) - dt * 6);
+    q.z += e.speed * (1 + level * .6) * (1 - e.kick * .5) * dt;
+    if (q.z < -6) {
+      q.x += (Math.cos(e.phase * 1.7) * e.sway + M.clamp(p.x - q.x, -3, 3) * e.T.track) * dt;
+      q.y += M.clamp(p.y - q.y, -3, 3) * e.T.track * dt;
+    }
+    e.mat.color.lerpColors(LIGHT, e.base, M.lerp(.45, 1, e.hp / e.T.hp));
+    e.shell.rotation.z = Math.sin(e.phase * 2) * .18;
+    e.shell.scale.setScalar(1 + e.kick * .18);
+    e.flaps.forEach(f => f.rotation.y = Math.sin(e.phase * 11) * .6 * f.scale.x);
+    if (e.kind === 'brute') e.shell.rotation.z = e.phase * .5;
+    if (game.safe <= 0 && Math.abs(q.z) < e.T.r + .5 && Math.hypot(q.x - p.x, q.y - p.y) < e.T.r + .45) {
+      purify(e, false); hurt();                // even a collision heals the demon
+      if (game.mode !== 'play') return;
+    } else if (q.z > 16) removeEnemy(i);
+  }
+}
+
+function animateAngel(time, dt, bank) {
+  const p = angel.position;
+  angel.rotation.z += (-bank * .5 - angel.rotation.z) * ease(8, dt);
+  angel.rotation.y += (-bank * .18 - angel.rotation.y) * ease(8, dt);
+  const beat = Math.sin(time * 5.2), late = Math.sin(time * 5.2 - .9);
+  for (const w of wings) {
+    w.inner.rotation.z = w.side * (.2 + beat * .3);
+    w.outer.rotation.z = w.side * (-.08 + late * .36);
+  }
+  body.position.y = -beat * .06;
+  game.swing = Math.max(0, game.swing - dt * 5.5);
+  const s = 1 - game.swing, sweep = Math.cos(Math.min(1, s * 1.15) * Math.PI);
+  const wanted = game.swing > 0 ? sweep * .75 * game.side : 0;
+  arm.rotation.y += (wanted - .12 - arm.rotation.y) * ease(26, dt);
+  arm.rotation.x = .1 + game.swing * .12;
+  bladeGlow.material.opacity = .4 + game.swing * .4 + (game.radiance > 0 ? .2 : 0);
+  aura.material.opacity = game.radiance > 0 ? .6 : .28;
+  aura.scale.setScalar(game.radiance > 0 ? 9 : 7);
+  angel.visible = !(game.mode === 'play' && game.safe > 0 && game.time > 1.5 && Math.sin(time * 28) > .35);
+  if (Math.random() < dt * 26) spark(p.x + rand(-2.4, 2.4), p.y + rand(-.2, .3), p.z + 1.4, Math.random() < .5 ? GOLD : BLUE, 0, -.4, 13, .7);
+}
+
+function placeCamera(dt) {
+  const p = angel.position, k = ease(5, dt);
+  view.x += (p.x * .55 - view.x) * k; view.y += (p.y * .5 - view.y) * k;
+  // 45 degrees: as far above the Angel as behind it, looking ahead along the flight
+  camera.position.set(view.x, view.y + camBack, camBack);
+  camera.lookAt(view.x, view.y, -camBack * 1.2);
+  sky.position.copy(camera.position);
+  sunGlow.position.set(view.x * .9, camera.position.y + 8, -210);
+  stars.position.set(camera.position.x, camera.position.y, 0);
+}
+const view = { x: 0, y: 0 };
+
+/* ---------- Main loop ---------- */
+let last = performance.now(), clock = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (game.mode !== 'pause') {
+    clock += dt;
+    const fly = 24 + Math.min(12, game.souls * .1);
+    let bank = 0;
+    if (game.mode === 'play') { bank = steer(dt); simulate(dt); }
+    else {
+      bank = Math.sin(clock * .8) * .35;
+      angel.position.x += (Math.sin(clock * .8) * 1.5 - angel.position.x) * ease(2, dt);
+      angel.position.y += (4 + Math.sin(clock * 1.3) * .3 - angel.position.y) * ease(2, dt);
+      angel.position.z += (-20 - angel.position.z) * ease(2, dt);   // flies ahead, clear of the title text
+    }
+    dawn += (Math.min(1, game.souls / 100) - dawn) * ease(.8, dt);
+    paintSky(); moveClouds(fly * dt); moveWind(fly * dt); moveParticles(dt);
+    animateAngel(clock, dt, bank); placeCamera(dt);
+  }
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(frame);
+
+$('keys').textContent = TOUCH ? 'Drag anywhere to fly. Your light shines forward by itself.'
+  : 'Arrow keys or WASD to fly. Hold Space to send light forward, or press F for auto-fire.';
+$('go').textContent = 'Take flight'; $('go').disabled = false;
+</script>
 </body>
 </html>
