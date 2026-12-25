@@ -10,6 +10,13 @@
     Sound       M, or the Sound button
     Start       Enter, Space, or tap the button
 
+  BLESSINGS (catch them in flight)
+    Dawnlight       Each wave heals twice as deeply
+    Mercy's Reach   Waves widen and pass through every demon they heal
+    Aegis of Grace  An aura protects you and heals demons that touch it
+    Swift Wings     Fly and swing faster
+    Rekindled Hope  Restores one life
+
   Three.js is loaded from a CDN, so an internet connection is needed.
 -->
 <html lang="en">
@@ -48,10 +55,17 @@
   }
   .tools button[aria-pressed="true"] { border-color: #ffdf8a; color: #ffdf8a; }
   #message {
-    position: absolute; left: 16px; right: 16px; top: 21%; text-align: center; font-size: clamp(20px, 5vw, 30px);
+    position: absolute; left: 16px; right: 16px; top: max(23%, 190px); text-align: center; font-size: clamp(20px, 5vw, 30px);
     color: #fff3cf; opacity: 0; transition: opacity .5s;
   }
   #message.on { opacity: 1; }
+  #message small { display: block; margin-top: 4px; font-size: 17px; color: #e3e8ff; text-wrap: balance; }
+  #buffs { margin-top: 12px; display: grid; gap: 8px; width: 132px; }
+  .buff { font-size: 15px; line-height: 1.2; color: var(--c); }
+  .buff b { display: block; height: 3px; margin-top: 3px; border-radius: 2px; background: var(--c); transform-origin: left; }
+  #blessings { margin: 4px 0 12px; padding: 0; list-style: none; max-width: 34em; font-size: 16px; line-height: 1.35; text-align: left; }
+  #blessings li { margin: 5px 0; }
+  #blessings strong { font-weight: 400; color: var(--c); }
   #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(circle, transparent 35%, #a03a86 130%); }
 
   #screen {
@@ -73,7 +87,7 @@
 <body>
 <div id="hud" hidden>
   <div class="top">
-    <div><div class="label">Souls purified</div><div id="score">0</div></div>
+    <div><div class="label">Souls purified</div><div id="score">0</div><div id="buffs"></div></div>
     <div class="right"><div class="label">Lives</div><div id="lives" role="img"></div></div>
   </div>
   <div id="message" role="status"></div>
@@ -88,6 +102,7 @@
   <h1 id="title">Paladin Angel</h1>
   <p id="text">Carry the dawn into the dark. Your sword wounds no one: its light frees demons from the devil's hold.</p>
   <p class="keys" id="keys"></p>
+  <ul id="blessings" hidden></ul>
   <button id="go" type="button" disabled>Loading…</button>
 </div>
 
@@ -476,11 +491,12 @@ const wings = [makeWing(-1), makeWing(1)];
 /* Greatsword, held in both hands. It points along -z from its pivot at his chest. */
 const sword = new THREE.Group(); sword.position.set(.16, -.1, -1.0);
 const mBlade = new THREE.MeshStandardMaterial({ color: 0xf3f7ff, metalness: .55, roughness: .22, envMap, envMapIntensity: 1.2, emissive: 0x9db8e8, emissiveIntensity: .45, flatShading: true });
+const mFuller = new THREE.MeshBasicMaterial({ color: 0xe6f2ff });
 const along = (geo, mat, z) => mesh(geo.rotateX(-Math.PI / 2), mat, 0, 0, z);
 const edge = (top, bottom, len) => new THREE.CylinderGeometry(top, bottom, len, 4).scale(1.25, 1, .24);
 sword.add(
   along(edge(.17, .215, 2.55), mBlade, -2.5), along(edge(0, .17, .62), mBlade, -4.085),
-  along(new THREE.BoxGeometry(.05, 2.3, .115), new THREE.MeshBasicMaterial({ color: 0xe6f2ff }), -2.4),
+  along(new THREE.BoxGeometry(.05, 2.3, .115), mFuller, -2.4),
   along(new THREE.CylinderGeometry(.05, .058, .85, 8), mSteel, -.72),
   along(new THREE.OctahedronGeometry(.13), mGold, -.24), mesh(new THREE.OctahedronGeometry(.13), mRune, 0, .07, -1.2));
 for (const s of [-1, 1]) {      // guard shaped like a horizon with two rising rays
@@ -579,33 +595,97 @@ function removeEnemy(i) {
   enemies.splice(i, 1);
 }
 
-/* ---------- Waves of light and blessings ---------- */
+/* ---------- Blessings: gifts of light that help him heal ----------
+   time 0 = takes effect at once; otherwise seconds it lasts */
+const BUFFS = {
+  dawn:  { name: 'Dawnlight',      color: 0xffd56e, time: 10, text: 'Your light heals twice as deeply' },
+  mercy: { name: "Mercy's Reach",  color: 0xa8f0c0, time: 10, text: 'Waves widen and pass through every demon they heal' },
+  aegis: { name: 'Aegis of Grace', color: 0x8cc4ff, time: 8,  text: 'Demons that touch your aura are healed' },
+  swift: { name: 'Swift Wings',    color: 0xe2d8ff, time: 10, text: 'Fly and swing faster' },
+  life:  { name: 'Rekindled Hope', color: 0xffb3c4, time: 0,  text: 'One life restored' },
+};
+const active = kind => game.buffs[kind] > 0;
+
+/* ---------- Waves of light ---------- */
 const waves = [], gifts = [];
-const waveMat = new THREE.MeshBasicMaterial({ color: 0xfff3c0, side: THREE.DoubleSide });
+const waveMat = { plain: 0xfff3c0, dawn: 0xffffff, mercy: 0xd2ffdf };
+for (const k in waveMat) waveMat[k] = new THREE.MeshBasicMaterial({ color: waveMat[k], side: THREE.DoubleSide });
 function fire() {
-  const p = angel.position;
-  for (const a of game.radiance > 0 ? [-1, 0, 1] : [0]) {
-    const g = new THREE.Group();
-    g.add(new THREE.Mesh(G.wave, waveMat));
-    const s = glow(0xffc95c, 4, .6); s.position.z = -.9; g.add(s);
-    g.position.set(p.x + a * .9, p.y + .2, p.z - 2.4);
-    scene.add(g);
-    waves.push({ g, vx: a * 6, vy: 0 });
-  }
+  const p = angel.position, dawn = active('dawn'), mercy = active('mercy'), g = new THREE.Group();
+  g.add(new THREE.Mesh(G.wave, mercy ? waveMat.mercy : dawn ? waveMat.dawn : waveMat.plain));
+  const s = glow(mercy ? BUFFS.mercy.color : 0xffc95c, dawn ? 6.5 : 4, dawn ? 1 : .6); s.position.z = -.9; g.add(s);
+  if (dawn) { const echo = new THREE.Mesh(G.wave, mGoldWave); echo.position.z = .55; echo.scale.setScalar(.85); g.add(echo); }
+  g.position.set(p.x, p.y + .2, p.z - 2.4);
+  scene.add(g);
+  waves.push({ g, vx: 0, vy: 0, size: 1, mercy, power: dawn ? 2 : 1, touched: new Set() });
   game.swing = 1; game.side *= -1;
 }
+const mGoldWave = new THREE.MeshBasicMaterial({ color: 0xffc84f, side: THREE.DoubleSide });
 function removeWave(i) { const w = waves[i]; scene.remove(w.g); w.g.children[1].material.dispose(); waves.splice(i, 1); }
 
-const heartGeo = new THREE.OctahedronGeometry(.6, 0), starGeoGift = new THREE.TorusKnotGeometry(.42, .13, 48, 8, 2, 3);
-const healMat = lambert(0x9fd0ff, 0x4a7fc8), radMat = lambert(0xffd56e, 0xa87418);
+/* ---------- Blessings adrift in the sky, one emblem each ---------- */
+const heart = new THREE.Shape();
+heart.moveTo(0, -.6); heart.bezierCurveTo(-.95, .05, -.6, .75, 0, .32); heart.bezierCurveTo(.6, .75, .95, .05, 0, -.6);
+const starPoints = Array.from({ length: 16 }, (_, i) => { const a = i / 16 * Math.PI * 2, q = i % 2 ? .2 : i % 4 ? .45 : .8; return [Math.sin(a) * q, Math.cos(a) * q]; });
+const EMBLEMS = {
+  dawn: m => [plate(starPoints, .08, m)],
+  mercy: m => [.32, .56, .8].map(q => place(new THREE.Mesh(new THREE.TorusGeometry(q, .055, 6, 24, Math.PI * .8), m), 0, -.35, 0, 0, 0, Math.PI * .1)),
+  aegis: m => [plate([[-.55, .5], [0, .68], [.55, .5], [.48, -.1], [0, -.7], [-.48, -.1]], .1, m)],
+  swift: m => [-1, 1].flatMap(d => [0, 1, 2].map(i => { const w = new THREE.Mesh(featherGeo, m); w.scale.set(1.3, 1, 1.15 - i * .25); w.rotation.set(-Math.PI / 2, 0, 0); const h = new THREE.Group(); h.add(w); h.rotation.z = -d * (.55 + i * .42); h.position.y = -.4; return h; })),
+  life: m => [new THREE.Mesh(new THREE.ExtrudeGeometry(heart, { depth: .16, bevelEnabled: true, bevelSize: .04, bevelThickness: .04, bevelSegments: 1 }), m)],
+};
+const emblems = {};
+for (const k in BUFFS) {
+  const c = C(BUFFS[k].color); emblems[k] = new THREE.Group();
+  emblems[k].add(...EMBLEMS[k](lambert(c, c.clone().multiplyScalar(.6), { side: THREE.DoubleSide })));
+}
+function pickBuff() {
+  const pool = Object.keys(BUFFS).filter(k => k !== game.lastBuff && !active(k) && (k !== 'life' || game.lives < MAX_LIVES));
+  return game.lastBuff = pool[Math.floor(Math.random() * pool.length)] || 'dawn';
+}
 function spawnGift(kind, x, y, z) {
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(kind === 'heal' ? heartGeo : starGeoGift, kind === 'heal' ? healMat : radMat),
-        glow(kind === 'heal' ? 0x8cc4ff : 0xffd56e, 4.5, .75));
+  const emblem = emblems[kind].clone(); emblem.scale.setScalar(1.35);
+  g.add(emblem, glow(BUFFS[kind].color, 4.8, .5));
   g.position.set(M.clamp(x, -boundX, boundX), M.clamp(y, boundLow, boundHigh), z);
   scene.add(g); gifts.push({ g, kind });
 }
 function removeGift(i) { const p = gifts[i]; scene.remove(p.g); p.g.children[1].material.dispose(); gifts.splice(i, 1); }
+function bless(kind) {
+  const b = BUFFS[kind];
+  if (b.time) game.buffs[kind] = b.time;
+  else if (game.lives < MAX_LIVES) game.lives++;
+  say(b.name, b.text); hud();
+  burst(angel.position, C(b.color), 30, 8);
+  [0, 2, 4].forEach((n, j) => setTimeout(() => tone(SCALE[n], .6, .07), j * 80));
+}
+
+// Aegis of Grace: a faceted shell of light around him
+const shell = new THREE.Group(), shellGeo = new THREE.IcosahedronGeometry(1, 1);
+const mShell = new THREE.MeshBasicMaterial({ color: 0x6fb2ff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const mShellLines = new THREE.LineBasicMaterial({ color: 0xcfe6ff, transparent: true, opacity: 0, depthWrite: false });
+shell.add(new THREE.Mesh(shellGeo, mShell), new THREE.LineSegments(new THREE.EdgesGeometry(shellGeo), mShellLines));
+scene.add(shell);
+
+// Swift Wings: ribbons of light stream from the wingtips
+const mTrail = new THREE.MeshBasicMaterial({ map: GLOW, color: 0xd9ccff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+for (const w of wings) for (const [x, z, len] of [[4.2, 4.2, 9], [3.2, 4.4, 7], [2, 4.2, 6]]) {
+  const t = mesh(new THREE.PlaneGeometry(.55, len).rotateX(-Math.PI / 2), mTrail, w.side * x, .1, z - .6); w.outer.add(t);
+}
+let shellPulse = 0;
+function animateBuffs(time, dt) {
+  const t = game.buffs.aegis, on = t > 0 && game.mode !== 'over' ? (t < 1.5 ? .55 + .45 * Math.sin(time * 16) : 1) : 0;
+  shellPulse = Math.max(0, shellPulse - dt * 2.5);
+  shell.visible = on > 0;
+  shell.position.copy(angel.position); shell.rotation.y = time * .5;
+  shell.scale.set(3.1, 2.3, 3.1).multiplyScalar(1 + shellPulse * .15);
+  mShell.opacity = on * (.13 + shellPulse * .3); mShellLines.opacity = on * (.38 + shellPulse * .5);
+  mTrail.opacity += ((active('swift') ? .85 : 0) - mTrail.opacity) * ease(6, dt);
+  if (active('swift')) for (const d of [-1, 1]) if (Math.random() < dt * 70)
+    spark(angel.position.x + d * rand(3.2, 4.6), angel.position.y + rand(-.2, .5), angel.position.z + 1, SWIFT, 0, 0, 24, .55);
+  for (const el of $('buffs').children) el.lastChild.style.transform = `scaleX(${game.buffs[el.dataset.kind] / BUFFS[el.dataset.kind].time})`;
+}
+const SWIFT = C(BUFFS.swift.color);
 
 /* ---------- Sound ---------- */
 let audio, soundOn = true;
@@ -620,30 +700,36 @@ const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 
 /* ---------- Game state ---------- */
 const MAX_LIVES = 5;
-const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, radiance: 0, swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
+const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
 let auto = TOUCH, best = 0;
 try { best = +localStorage.getItem('paladin-angel-best') || 0; } catch {}
 
 const STAGES = ['Push the light forward', 'The night is thinning', 'Hope rises over the clouds', 'The first gold of morning', 'The dawn is yours'];
 let messageTimer;
-function say(text) {
-  $('message').textContent = text; $('message').classList.add('on');
-  clearTimeout(messageTimer); messageTimer = setTimeout(() => $('message').classList.remove('on'), 2200);
+function say(text, detail = '') {
+  const small = document.createElement('small'); small.textContent = detail;
+  $('message').replaceChildren(text, small); $('message').classList.add('on');
+  clearTimeout(messageTimer); messageTimer = setTimeout(() => $('message').classList.remove('on'), detail ? 3000 : 2200);
 }
 function hud() {
   $('score').textContent = game.souls;
   $('lives').innerHTML = Array.from({ length: Math.max(3, game.lives) }, (_, i) => `<i class="${i < game.lives ? '' : 'lost'}"></i>`).join('');
+  $('buffs').replaceChildren(...Object.keys(game.buffs).filter(active).map(kind => {
+    const el = document.createElement('div'); el.className = 'buff'; el.dataset.kind = kind;
+    el.style.setProperty('--c', C(BUFFS[kind].color).getStyle());
+    el.append(BUFFS[kind].name, document.createElement('b')); return el;
+  }));
   $('lives').setAttribute('aria-label', `${game.lives} lives left`);
 }
 function show(title, text, button, keys = '') {
   $('title').textContent = title; $('text').textContent = text; $('keys').textContent = keys; $('go').textContent = button;
-  $('screen').hidden = false; $('hud').hidden = true;
+  $('screen').hidden = false; $('hud').hidden = true; $('blessings').hidden = game.mode !== 'pause';
 }
 function start() {
   while (enemies.length) removeEnemy(0);
   while (waves.length) removeWave(0);
   while (gifts.length) removeGift(0);
-  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, radiance: 0, stage: 0, gift: 14, vx: 0, vy: 0 });
+  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', stage: 0, gift: 14, vx: 0, vy: 0 });
   hud(); play(); say(STAGES[0]);
 }
 function play() {
@@ -679,7 +765,7 @@ function purify(e, scored) {
   tone(n, .7, .07); tone(n * 1.5, .9, .035);
   const stage = Math.min(STAGES.length - 1, Math.floor(game.souls / 25));
   if (stage > game.stage) { game.stage = stage; say(STAGES[stage]); }
-  if (e.kind === 'brute') spawnGift(game.lives < 3 || Math.random() < .4 ? 'heal' : 'radiance', e.g.position.x, e.g.position.y, e.g.position.z);
+  if (e.kind === 'brute') spawnGift(game.lives < 3 && Math.random() < .5 ? 'life' : pickBuff(), e.g.position.x, e.g.position.y, e.g.position.z);
 }
 function hurt() {
   game.lives--; game.safe = 2.2; hud();
@@ -736,9 +822,10 @@ function steer(dt) {
   ix = M.clamp(ix, -1, 1); iy = M.clamp(iy, -1, 1);
   if (ix && iy) { ix *= .75; iy *= .75; }
   const k = ease(9, dt);
-  game.vx += (ix * 15 - game.vx) * k; game.vy += (iy * 11 - game.vy) * k;
+  const pace = active('swift') ? 1.5 : 1;
+  game.vx += (ix * 15 * pace - game.vx) * k; game.vy += (iy * 11 * pace - game.vy) * k;
   // Dragging feeds a buffer that the Angel glides through smoothly
-  const f = ease(16, dt), mx = dragX * f, my = dragY * f;
+  const f = ease(16 * pace * pace, dt), mx = dragX * f, my = dragY * f;
   dragX -= mx; dragY -= my;
   const ox = p.x;
   p.x = M.clamp(p.x + game.vx * dt + mx, -boundX, boundX);
@@ -746,14 +833,20 @@ function steer(dt) {
   return M.clamp((p.x - ox) / Math.max(dt, .001) / 15, -1.3, 1.3);
 }
 
+const MERCY = C(BUFFS.mercy.color);
 function simulate(dt) {
   game.time += dt; game.cool -= dt; game.spawn -= dt; game.safe -= dt; game.gift -= dt;
   const p = angel.position;
   p.z *= 1 - ease(5, dt);
   const level = Math.min(1, game.souls / 120);
 
-  if (game.radiance > 0) game.radiance -= dt;
-  if ((auto || keys.has('Space')) && game.cool <= 0) { fire(); game.cool = .24; }
+  let faded = false;
+  for (const k in game.buffs) if (active(k)) {
+    game.buffs[k] -= dt;
+    if (!active(k)) { faded = true; if (k === 'aegis') game.safe = Math.max(game.safe, .6); }
+  }
+  if (faded) hud();
+  if ((auto || keys.has('Space')) && game.cool <= 0) { fire(); game.cool = active('swift') ? .16 : .24; }
 
   if (game.spawn <= 0) {
     const r = Math.random();
@@ -761,7 +854,7 @@ function simulate(dt) {
     game.spawn = M.lerp(1.15, .42, level) * rand(.75, 1.25);
   }
   if (game.gift <= 0) {
-    spawnGift(game.lives < 3 ? 'heal' : 'radiance', rand(-boundX, boundX), rand(boundLow, boundHigh), -80);
+    spawnGift(game.lives < 3 ? 'life' : pickBuff(), rand(-boundX, boundX), rand(boundLow, boundHigh), -80);
     game.gift = rand(17, 24);
   }
 
@@ -770,7 +863,7 @@ function simulate(dt) {
     const w = waves[i], q = w.g.position;
     let target = null, near = 30;
     for (const e of enemies) {
-      if (e.healed >= 0) continue;
+      if (e.healed >= 0 || w.touched.has(e)) continue;
       const ahead = q.z - e.g.position.z;
       if (ahead > 0 && ahead < near && Math.abs(e.g.position.x - q.x) < 2.8) { near = ahead; target = e.g.position; }
     }
@@ -780,13 +873,14 @@ function simulate(dt) {
       w.vy += (M.clamp((target.y - q.y) * 8, -26, 26) - w.vy) * k;
     }
     q.x += w.vx * dt; q.y += w.vy * dt; q.z -= 58 * dt;
+    if (w.mercy) { w.size = Math.min(3, w.size + 4.5 * dt); w.g.scale.set(w.size, 1, 1 + (w.size - 1) * .5); }
     let spent = q.z < -82;
     for (const e of enemies) {
-      if (spent || e.healed >= 0) continue;
-      const d = e.g.position, reach = e.T.r + .8;
+      if (spent || e.healed >= 0 || w.touched.has(e)) continue;
+      const d = e.g.position, reach = e.T.r + .8 * w.size;
       if (Math.abs(d.z - q.z) < e.T.r + 40 * dt && Math.hypot(d.x - q.x, d.y - q.y) < reach) {
-        spent = true; e.hp--; e.kick = 1;
-        burst(q, LIGHT, 5, 4);
+        w.touched.add(e); spent = !w.mercy; e.hp = Math.max(0, e.hp - w.power); e.kick = 1;
+        burst(w.mercy ? d : q, w.mercy ? MERCY : LIGHT, 5 * w.power, 4);
         if (e.hp <= 0) purify(e, true); else tone(392, .18, .03);
       }
     }
@@ -795,13 +889,9 @@ function simulate(dt) {
 
   for (let i = gifts.length - 1; i >= 0; i--) {
     const { g, kind } = gifts[i];
-    g.position.z += 15 * dt; g.rotation.y += 2.4 * dt;
+    g.position.z += 15 * dt; g.rotation.set(-.45, Math.sin(game.time * 3 + i) * .55, 0);
     if (g.position.distanceTo(p) < 2.3) {
-      burst(g.position, kind === 'heal' ? BLUE : GOLD, 24, 7);
-      if (kind === 'heal') {
-        if (game.lives < MAX_LIVES) { game.lives++; say('Healing light: one life restored'); } else say('Your light is already full');
-      } else { game.radiance = 9; say('Radiance: triple light'); }
-      hud(); [0, 2, 4].forEach((n, j) => setTimeout(() => tone(SCALE[n], .6, .07), j * 80));
+      bless(kind);
       removeGift(i);
     } else if (g.position.z > 14) removeGift(i);
   }
@@ -834,19 +924,24 @@ function simulate(dt) {
     e.shell.scale.setScalar(1 + e.kick * .18);
     e.flaps.forEach(f => f.rotation.y = Math.sin(e.phase * 11) * .6 * f.scale.x);
     if (e.kind === 'brute') e.shell.rotation.z = e.phase * .5;
-    if (game.safe <= 0 && Math.abs(q.z) < e.T.r + .5 && Math.hypot(q.x - p.x, q.y - p.y) < e.T.r + .45) {
+    if (active('aegis') && Math.abs(q.z) < e.T.r + 1.8 && Math.hypot(q.x - p.x, q.y - p.y) < e.T.r + 1.8) {
+      shellPulse = 1; purify(e, true);         // the aura heals whoever touches it
+    } else if (game.safe <= 0 && Math.abs(q.z) < e.T.r + .5 && Math.hypot(q.x - p.x, q.y - p.y) < e.T.r + .45) {
       purify(e, false); hurt();                // even a collision heals the demon
       if (game.mode !== 'play') return;
     } else if (q.z > 16) removeEnemy(i);
   }
 }
 
+let wingTime = 0;
+const BLADE = C(0x9db8e8), BLADE_DAWN = C(0xffb030), BLADE_GOLD = C(0xffd27a), BLADE_COOL = C(0xf0f6ff), HALO = C(0xffe9b8), WHITE = C(0xffffff), GLOW_COOL = C(0xcfe4ff), AURA = C(0xc9dcff);
 function animateAngel(time, dt, bank) {
-  const p = angel.position, radiant = game.radiance > 0;
+  const p = angel.position, radiant = active('dawn');
+  wingTime += dt * (active('swift') ? 6.5 : 3.7);
   angel.rotation.z += (-bank * .42 - angel.rotation.z) * ease(7, dt);
   angel.rotation.y += (-bank * .16 - angel.rotation.y) * ease(7, dt);
   // Slow, weighty wingbeats: the outer wing follows the inner
-  const beat = Math.sin(time * 3.7), late = Math.sin(time * 3.7 - 1);
+  const beat = Math.sin(wingTime), late = Math.sin(wingTime - 1);
   for (const w of wings) {
     w.inner.rotation.z = w.side * (.24 + beat * .2);
     w.outer.rotation.z = w.side * (-.12 + late * .26);
@@ -870,10 +965,15 @@ function animateAngel(time, dt, bank) {
   const breath = .5 + .5 * Math.sin(time * 1.9);
   mRune.color.copy(RUNE).multiplyScalar(.72 + breath * .2 + game.swing * .3);
   starGlow.material.opacity = .25 + breath * .15 + game.swing * .25;
+  const warm = ease(6, dt);
+  mBlade.color.lerp(radiant ? BLADE_GOLD : BLADE_COOL, warm); mFuller.color.lerp(radiant ? GOLD : BLADE_COOL, warm);
+  mBlade.emissive.lerp(radiant ? BLADE_DAWN : BLADE, warm); aura.material.color.lerp(radiant ? GOLD : AURA, warm);
+  mHalo.color.lerp(radiant ? WHITE : HALO, warm);
   mBlade.emissiveIntensity = .4 + breath * .12 + game.swing * .35 + (radiant ? .25 : 0);
+  for (const g of bladeGlow) g.material.color.lerp(radiant ? GOLD : GLOW_COOL, warm);
   for (const g of bladeGlow) g.material.opacity = .24 + breath * .06 + game.swing * .2 + (radiant ? .15 : 0);
   halo.position.y = 1.18 + breath * .035;
-  aura.material.opacity = radiant ? .5 : .18;
+  aura.material.opacity = radiant ? .7 : .18;
   aura.scale.setScalar(radiant ? 9 : 7);
   angel.visible = !(game.mode === 'play' && game.safe > 0 && game.time > 1.5 && Math.sin(time * 28) > .35);
   if (Math.random() < dt * 16) spark(p.x + rand(-2.4, 2.4), p.y + rand(-.2, .3), p.z + 1.6, Math.random() < .3 ? GOLD : BLUE, 0, -.4, 13, .7);
@@ -892,12 +992,13 @@ function placeCamera(dt) {
 const view = { x: 0, y: 0 };
 
 /* ---------- Main loop ---------- */
-let last = performance.now(), clock = 0;
+let last = performance.now(), clock = 0, flight = 1;
 function frame(now) {
   const dt = Math.min(.05, (now - last) / 1000); last = now;
   if (game.mode !== 'pause') {
     clock += dt;
-    const fly = 24 + Math.min(12, game.souls * .1);
+    flight += ((active('swift') && !CALM ? 1.6 : 1) - flight) * ease(3, dt);
+    const fly = (24 + Math.min(12, game.souls * .1)) * flight;
     let bank = 0;
     if (game.mode === 'play') { bank = steer(dt); simulate(dt); }
     else {
@@ -908,7 +1009,7 @@ function frame(now) {
     }
     dawn += (Math.min(1, game.souls / 100) - dawn) * ease(.8, dt);
     paintSky(); moveClouds(fly * dt); moveWind(fly * dt); moveParticles(dt);
-    animateAngel(clock, dt, bank); placeCamera(dt);
+    animateAngel(clock, dt, bank); animateBuffs(clock, dt); placeCamera(dt);
   }
   renderer.render(scene, camera);
 }
@@ -916,6 +1017,10 @@ renderer.setAnimationLoop(frame);
 
 $('keys').textContent = TOUCH ? 'Drag anywhere to fly. Your light shines forward by itself.'
   : 'Arrow keys or WASD to fly. Hold Space to send light forward, or press F for auto-fire.';
+for (const { name, text, color } of Object.values(BUFFS)) {
+  const li = document.createElement('li'), b = document.createElement('strong');
+  li.style.setProperty('--c', C(color).getStyle()); b.textContent = name; li.append(b, ` – ${text}`); $('blessings').append(li);
+}
 $('go').textContent = 'Take flight'; $('go').disabled = false;
 </script>
 </body>
