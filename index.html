@@ -132,9 +132,9 @@ const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* ---------- The curved world ----------
    Game rules run on a flat plane: x is left/right, -z is up the screen. When drawn, everything is
    wrapped around a giant cylinder, so land, clouds and demons roll towards the player over the horizon. */
-const BEND = 64, GROUND = -6;           // radius of the flight plane, and the land's height below it
-const curve = from => `{ vec3 w = mvPosition.xyz; if (w.y > -60.) {
-  w.y -= .75 * clamp(${from} - (${GROUND.toFixed(1)}), 0., 8.) * smoothstep(0., 34., -w.z);   // far things hug the land
+const BEND = 110, GROUND = -6;           // radius of the flight plane, and the land's height below it
+const curve = from => `{ vec3 w = mvPosition.xyz; if (w.y > -40.) {
+  w.y -= .75 * clamp(${from} - (${GROUND.toFixed(1)}), 0., 8.) * smoothstep(0., 60., -w.z);   // far things hug the land
   float a = -w.z / ${BEND.toFixed(1)}, rr = ${BEND.toFixed(1)} + w.y;
   mvPosition.y = rr * cos(a) - ${BEND.toFixed(1)}; mvPosition.z = -rr * sin(a); } }`;
 THREE.ShaderChunk.project_vertex = THREE.ShaderChunk.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;',
@@ -157,7 +157,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x4a4488, 42, 118);
+scene.fog = new THREE.Fog(0x4a4488, 58, 165);
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
 const hemi = new THREE.HemisphereLight(0xdfe6ff, 0x4a4a90, 1.7);
 const sun = new THREE.DirectionalLight(0xffe2ae, 2.2);
@@ -288,8 +288,8 @@ scene.add(land);
 const SPAN = 150;
 const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const puffs = [];
-for (let i = 0; i < 46; i++) {
-  const cx = rand(-62, 62), cz = rand(-118, 30), cy = rand(-4.8, -3.7), size = rand(1.3, 2.6);
+for (let i = 0; i < 72; i++) {
+  const cx = rand(-92, 92), cz = rand(-118, 30), cy = rand(-4.8, -3.7), size = rand(1.3, 2.6);
   for (let j = 0; j < 6; j++) puffs.push({
     x: cx + rand(-1.7, 1.7) * size, y: cy + rand(-.2, .25) * size, z: cz + rand(-.9, .9) * size, s: size * rand(.55, 1.1) });
 }
@@ -674,7 +674,7 @@ const SHAPES = {                         // k counts from the middle: -2 -1 0 1 
   file:  k => ({ x: k * .75, z: k * 3.4 }),   // a slanted ribbon, used by sweeps
 };
 const OPENING = [['hold', 3], ['sweep', 3], ['hold', 5], ['sweep', 5]];
-const SWEEP = { from: -84, to: 8 };
+const SWEEP = { from: -108, to: 6 };
 function spawnGroup() {
   let [move, size] = OPENING[game.wave] || [Math.random() < .5 ? 'hold' : 'sweep', Math.random() < .5 ? 3 : 5];
   if (game.wave >= OPENING.length && game.streak >= 2) move = game.lastMove === 'hold' ? 'sweep' : 'hold';
@@ -687,7 +687,7 @@ function spawnGroup() {
   const leader = game.souls >= 10 && roll < .3 ? 'brute' : game.souls >= 4 && roll < .7 ? 'wraith' : 'imp';
   const others = game.souls >= 20 && Math.random() < .3 ? 'wraith' : 'imp';
   const gap = Math.min(2.9, boundX * .45) * (leader === 'brute' ? 1.2 : 1);
-  const group = { move, x: 0, z: SWEEP.from, speed: (move === 'hold' ? 12.5 : 11.5) * (leader === 'brute' ? .8 : 1), size };
+  const group = { move, x: 0, z: SWEEP.from, speed: (move === 'hold' ? 16.5 : 15) * (leader === 'brute' ? .8 : 1), size };
   steerGroup(group, 0);
   groups.push(group);
   for (let k = -mid; k <= mid; k++) {
@@ -967,14 +967,14 @@ function simulate(dt) {
     game.spawn = spawnGroup() * M.lerp(.95, .5, level) * rand(.85, 1.15);
   }
   if (game.gift <= 0) {
-    spawnGift(game.lives < 3 ? 'life' : pickBuff(), rand(-boundX, boundX), -80);
+    spawnGift(game.lives < 3 ? 'life' : pickBuff(), rand(-boundX, boundX), -104);
     game.gift = rand(17, 24);
   }
 
   // Waves of light curve gently towards the nearest soul ahead
   for (let i = waves.length - 1; i >= 0; i--) {
     const w = waves[i], q = w.g.position;
-    let target = null, near = 30;
+    let target = null, near = 40;
     for (const e of enemies) {
       if (e.healed >= 0 || w.touched.has(e)) continue;
       const ahead = q.z - e.g.position.z;
@@ -984,9 +984,9 @@ function simulate(dt) {
       const k = ease(9, dt);
       w.vx += (M.clamp((target.x - q.x) * 6, -9, 9) - w.vx) * k;
     }
-    q.x += w.vx * dt; q.z -= 50 * dt;
+    q.x += w.vx * dt; q.z -= 62 * dt;
     if (w.mercy) { w.size = Math.min(3, w.size + 4.5 * dt); w.g.scale.set(w.size * .8, .8, .8 + (w.size - 1) * .4); }
-    let spent = q.z < -54;                     // his light reaches as far as the horizon
+    let spent = q.z < -80;                     // his light reaches as far as the horizon
     for (const e of enemies) {
       if (spent || e.healed >= 0 || w.touched.has(e)) continue;
       const d = e.g.position, reach = e.T.r + .8 * w.size;
@@ -1001,7 +1001,7 @@ function simulate(dt) {
 
   for (let i = gifts.length - 1; i >= 0; i--) {
     const { g, kind } = gifts[i];
-    g.position.z += 13 * dt; g.rotation.set(-1.15, Math.sin(game.time * 3 + i) * .55, 0);
+    g.position.z += 17 * dt; g.rotation.set(-1.15, Math.sin(game.time * 3 + i) * .55, 0);
     // Caught anywhere across his body and wings, and drifts in when it is close
     const q = g.position, near = Math.hypot(p.x - q.x, p.z - q.z);
     if (near < 5.5) { const k = ease(4, dt); q.x += (p.x - q.x) * k; q.z += (p.z - q.z) * k; }
@@ -1110,7 +1110,7 @@ function frame(now) {
   if (game.mode !== 'pause') {
     clock += dt;
     flight += ((active('swift') && !CALM ? 1.6 : 1) - flight) * ease(3, dt);
-    const fly = (24 + Math.min(12, game.souls * .1)) * flight;
+    const fly = (30 + Math.min(12, game.souls * .1)) * flight;
     let bank = 0;
     if (game.mode === 'play') { bank = steer(dt); simulate(dt); }
     else {
