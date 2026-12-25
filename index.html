@@ -63,6 +63,9 @@
   #buffs { margin-top: 12px; display: grid; gap: 8px; width: 132px; }
   .buff { font-size: 15px; line-height: 1.2; color: var(--c); }
   .buff b { display: block; height: 3px; margin-top: 3px; border-radius: 2px; background: var(--c); transform-origin: left; }
+  #boss { position: absolute; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); width: min(42vw, 360px); text-align: center; }
+  #boss div:last-child { height: 8px; margin-top: 6px; border-radius: 4px; background: rgba(16, 21, 56, .7); border: 1px solid #d79ac9; overflow: hidden; }
+  #boss b { display: block; height: 100%; background: #d857ae; transform-origin: left; }
   #blessings { margin: 4px 0 12px; padding: 0; list-style: none; max-width: 34em; font-size: 16px; line-height: 1.35; text-align: left; }
   #blessings li { margin: 5px 0; }
   #blessings strong { font-weight: 400; color: var(--c); }
@@ -90,6 +93,7 @@
     <div><div class="label">Souls purified</div><div id="score">0</div><div id="buffs"></div></div>
     <div class="right"><div class="label">Lives</div><div id="lives" role="img"></div></div>
   </div>
+  <div id="boss" hidden><div class="label">Corruption</div><div><b id="bossBar"></b></div></div>
   <div id="message" role="status"></div>
   <div class="tools">
     <button id="bPause" type="button">Pause</button>
@@ -767,8 +771,9 @@ function removeGift(i) { const p = gifts[i]; scene.remove(p.g); p.g.children[1].
 function bless(kind) {
   const b = BUFFS[kind];
   if (b.time) game.buffs[kind] = b.time;
-  else if (game.lives < MAX_LIVES) game.lives++;
-  say(b.name, b.text); hud();
+  const full = !b.time && game.lives >= MAX_LIVES;
+  if (!b.time && !full) game.lives++;
+  say(b.name, full ? 'Your light is already full' : b.text); hud();
   burst(angel.position, C(b.color), 30, 8);
   [0, 2, 4].forEach((n, j) => setTimeout(() => tone(SCALE[n], .6, .07), j * 80));
 }
@@ -799,6 +804,169 @@ function animateBuffs(time, dt) {
   for (const el of $('buffs').children) el.lastChild.style.transform = `scaleX(${game.buffs[el.dataset.kind] / BUFFS[el.dataset.kind].time})`;
 }
 const SWIFT = C(BUFFS.swift.color);
+
+/* ---------- Boss: the Fallen Guardian ----------
+   A great soul locked in a shell of darkness. Healing cracks the shell until its light breaks free. */
+const BOSS = { first: 25, every: 75, hits: 60, r: 3.6, souls: 10 };
+const boss = { on: false, hp: 0, healed: -1, t: 0, shot: 0, kick: 0, touch: 0, g: new THREE.Group(), shell: new THREE.Group(), soul: new THREE.Group() };
+const orbs = [];
+const DARK = C(0x4a1d5c), DARK_WING = C(0x3a1650), CORE = C(0xd048b8), EYE = C(0xff5a4d), PEARL = C(0xc3bdf2), WARM = C(0x8a7ac8);
+const mPlate = lambert(DARK, 0x1c0826, { flatShading: true, side: THREE.DoubleSide });
+const mTorn = lambert(DARK_WING, 0x1a0824, { side: THREE.DoubleSide });
+const mCore = new THREE.MeshBasicMaterial({ color: CORE }), mBossEye = new THREE.MeshBasicMaterial({ color: EYE });
+const mSoul = new THREE.MeshBasicMaterial({ color: 0xfffaf0, transparent: true, side: THREE.DoubleSide }), mSoulRing = new THREE.MeshBasicMaterial({ color: 0xffd56e, transparent: true });
+
+// The shell: 80 separate plates that drift apart as it is healed
+const plates = (() => {
+  const src = new THREE.IcosahedronGeometry(1, 1).attributes.position, faces = [];
+  for (let i = 0; i < src.count; i += 3) {
+    const v = [0, 1, 2].map(k => new THREE.Vector3().fromBufferAttribute(src, i + k));
+    for (const p of v) {                               // broad brow, narrow jaw, like a great mask
+      const y = p.y; p.x *= y > 0 ? 1.06 : 1 + y * .45; p.y *= y > 0 ? .95 : 1.3; p.z *= y > 0 ? 1 : 1 + y * .2;
+    }
+    faces.push({ v, c: v[0].clone().add(v[1]).add(v[2]).divideScalar(3), lift: rand(.35, 1.4), jut: rand(-.02, .06), peak: Math.random() < .4 ? rand(.25, .5) : rand(.05, .16) });
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(faces.length * 27 * 3), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(faces.length * 27 * 3).fill(.577), 3));
+  return { faces, geo };
+})();
+function shapeShell(open, melt) {
+  const a = plates.geo.attributes.position, out = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], inn = out.map(v => v.clone()), top = new THREE.Vector3();
+  let n = 0;
+  const put = v => a.setXYZ(n++, v.x, v.y, v.z);
+  for (const f of plates.faces) {
+    const size = (.9 - .2 * open * f.lift) * (1 - melt), R = 3 * (1 + f.jut + .16 * open * f.lift + melt * 1.6 * f.lift);
+    f.v.forEach((v, k) => { out[k].copy(v).sub(f.c).multiplyScalar(size).add(f.c).multiplyScalar(R); inn[k].copy(out[k]).multiplyScalar(.86); });
+    top.copy(f.c).multiplyScalar(R * (1 + (f.v[0].z > .55 && f.c.z > .7 ? .06 : f.peak) * (1 - melt)));   // spikes everywhere but the face
+    for (let k = 0; k < 3; k++) { const m = (k + 1) % 3; put(out[k]); put(out[m]); put(top); put(out[k]); put(inn[k]); put(out[m]); put(out[m]); put(inn[k]); put(inn[m]); }
+  }
+  a.needsUpdate = true;
+}
+const bossCore = mesh(new THREE.SphereGeometry(2.3, 20, 16).scale(.95, 1, .95), mCore), bossLight = glow(0xd857ae, 13, .5);
+const bossWings = [];
+{
+  boss.shell.add(new THREE.Mesh(plates.geo, mPlate));
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 6; i++) {                    // heavy horns; the left one is snapped
+      if (s < 0 && i > 3) break;
+      const a = i * .3, seg = mesh(new THREE.CylinderGeometry(.62 - (i + 1) * .1, .62 - i * .1, .95, 6), mPlate, s * (1.7 + Math.sin(a) * 1.7), 2.5 + i * .62, .5 + i * .12);
+      seg.rotation.z = -s * (.75 - a * .5); boss.shell.add(seg);
+    }
+    const eye = mesh(new THREE.OctahedronGeometry(1), mBossEye, s * 1.15, .75, 3.35);
+    eye.scale.set(.85, .3, .25); eye.rotation.z = s * .32; boss.shell.add(eye);
+    // Torn wings: one long and ragged, one broken short
+    const pts = s > 0 ? [[0, .5], [2.2, 2.6], [5.4, 3.3], [4.5, 1.7], [4.7, .4], [3.6, .8], [3.3, -.9], [2.3, .1], [1.7, -1.5], [0, -.7]]
+                      : [[0, .5], [2, 2.3], [3.5, 2.1], [3.1, 1.3], [3.7, .7], [2.5, .6], [2.6, -.8], [1.6, -.1], [1.1, -1.3], [0, -.7]];
+    const wing = new THREE.Group(); wing.position.set(s * 2.3, .4, -.7);
+    wing.add(new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(s * x, y)))), mTorn));
+    for (const [x1, y1, x2, y2] of s > 0 ? [[0, .4, 2.2, 2.6], [2.2, 2.6, 5.4, 3.3], [2.2, 2.6, 3.3, -.9]] : [[0, .4, 2, 2.3], [2, 2.3, 3.5, 2.1], [2, 2.3, 2.6, -.8]]) {
+      const b = mesh(new THREE.CylinderGeometry(.1, .17, Math.hypot(x2 - x1, y2 - y1), 5), mPlate, s * (x1 + x2) / 2, (y1 + y2) / 2, .06);
+      b.rotation.z = -Math.atan2(s * (x2 - x1), y2 - y1); wing.add(b);
+    }
+    boss.shell.add(wing); bossWings.push({ wing, s });
+  }
+  // The great soul inside
+  boss.soul.add(mesh(new THREE.SphereGeometry(1.25, 20, 16), mSoul), mesh(new THREE.TorusGeometry(1.15, .13, 8, 32), mSoulRing, 0, 2.3, .4));
+  boss.soul.wings = [-1, 1].map(s => {
+    const w = new THREE.Group(); w.position.set(s * .9, .3, -.2);
+    for (let layer = 0; layer < 2; layer++) for (let i = 0; i < 8; i++) {
+      const h = new THREE.Group(), f = new THREE.Mesh(featherGeo, mSoul);
+      f.scale.set(3 - layer, 1, (5.4 - i * .42) * (layer ? .6 : 1)); f.rotation.x = -Math.PI / 2; h.add(f);
+      h.rotation.z = -s * (1.05 + i * .2); h.position.z = layer * .1 + i * .01; w.add(h);
+    }
+    boss.soul.add(w); return w;
+  });
+  boss.g.add(bossCore, boss.shell, boss.soul, bossLight);
+  boss.g.rotation.x = -.95; boss.g.visible = false; scene.add(boss.g);
+}
+const orbGeo = new THREE.IcosahedronGeometry(.5, 1), mOrb = new THREE.MeshBasicMaterial({ color: 0x2a0b38 });
+function addOrb(x, z, vx, vz) {
+  const g = new THREE.Group(); g.add(new THREE.Mesh(orbGeo, mOrb), glow(0xe04fb4, 3, .85));
+  g.position.set(x, 0, z); scene.add(g); orbs.push({ g, vx, vz });
+}
+function removeOrb(i) { const o = orbs[i]; scene.remove(o.g); o.g.children[1].material.dispose(); orbs.splice(i, 1); }
+function dissolveOrb(i) { burst(orbs[i].g.position, LIGHT, 7, 4); removeOrb(i); }
+
+function resetBoss() {
+  while (orbs.length) removeOrb(0);
+  boss.on = false; boss.g.visible = false; $('boss').hidden = true;
+}
+function summonBoss() {
+  Object.assign(boss, { on: true, hp: BOSS.hits, healed: -1, t: 0, shot: 1.2, kick: 0 });
+  boss.g.position.set(0, 0, -118); boss.g.visible = boss.shell.visible = bossCore.visible = true; boss.soul.visible = false;
+  mSoul.opacity = mSoulRing.opacity = 1; bossLight.material.color.set(0xd857ae);
+  $('boss').hidden = false; $('bossBar').style.transform = 'scaleX(1)';
+  say('The Fallen Guardian', 'Heal it until its light breaks free'); tone(98, 1.6, .12, 'triangle', .8);
+}
+function healBoss(power, at) {
+  boss.hp = Math.max(0, boss.hp - power); boss.kick = 1;
+  burst(at, LIGHT, 4 * power, 5); $('bossBar').style.transform = `scaleX(${boss.hp / BOSS.hits})`;
+  if (boss.hp > 0) { tone(330 + 330 * (1 - boss.hp / BOSS.hits), .18, .025); return; }
+  const q = boss.g.position;
+  boss.healed = 0; boss.soul.visible = true; $('boss').hidden = true; bossLight.material.color.set(0xffdf8a);
+  while (orbs.length) dissolveOrb(0);
+  burst(q, GOLD, 70, 13); burst(q, LIGHT, 50, 8);
+  SCALE.forEach((n, i) => setTimeout(() => tone(n, 1.4, .06), i * 110));
+  game.souls += BOSS.souls; hud(); reachStage();
+  say('The Guardian is free', `${BOSS.souls} souls purified`);
+  spawnGift('life', q.x, q.z);
+  game.spawn = 2.5;
+}
+function moveBoss(dt) {                                // returns true if the game just ended
+  const p = angel.position, q = boss.g.position;
+  boss.t += dt; boss.kick = Math.max(0, boss.kick - dt * 6);
+  if (boss.healed >= 0) {
+    boss.healed += dt;
+    const melt = Math.min(1, boss.healed / 1.3), t = boss.healed / 4.2;
+    boss.shell.visible = bossCore.visible = melt < 1;
+    shapeShell(1, melt); bossCore.scale.setScalar(Math.max(.001, 1 - melt));
+    mPlate.color.lerp(LIGHT, ease(5, dt)); mPlate.emissive.lerp(GOLD, ease(5, dt)); mTorn.color.lerp(LIGHT, ease(5, dt)); mTorn.emissive.lerp(GOLD, ease(5, dt));
+    for (const w of bossWings) w.wing.scale.setScalar(Math.max(.001, 1 - melt));
+    boss.soul.scale.setScalar(Math.max(.001, melt * 1.15));
+    boss.soul.wings.forEach((w, i) => w.rotation.y = (i ? 1 : -1) * Math.sin(boss.healed * 5) * .45);
+    q.y += Math.max(0, boss.healed - 1) * 3.2 * dt; q.z -= Math.max(0, boss.healed - 1) * 5 * dt;
+    const fade = M.clamp((1 - t) * 3, 0, 1);
+    mSoul.opacity = mSoulRing.opacity = fade; bossLight.material.opacity = fade * .9; bossLight.scale.setScalar(13 + melt * 4);
+    if (Math.random() < dt * 40) spark(q.x + rand(-3, 3), q.y - 1, q.z + rand(-1, 1), GOLD, 0, -1.5, 0, 1.1);
+    if (t >= 1) { boss.on = false; boss.g.visible = false; }
+    return false;
+  }
+  // It rises over the horizon, then holds the upper part of the screen, drifting side to side
+  const hold = boundTop - 3, open = 1 - boss.hp / BOSS.hits;
+  q.z += Math.min(20, (hold - q.z) * 1.1 + .3) * dt; q.z = Math.min(q.z, hold);
+  const here = M.clamp((q.z + 60) / (hold + 60), 0, 1);
+  q.x = Math.sin(boss.t * .55) * Math.max(1.5, boundX - 3.5) * here; q.y = Math.sin(boss.t * 1.4) * .35;
+  boss.shell.rotation.z = Math.sin(boss.t * .8) * .06; boss.g.scale.setScalar(1 + boss.kick * .03);
+  for (const w of bossWings) { w.wing.scale.setScalar(1); w.wing.rotation.y = w.s * (.15 + Math.sin(boss.t * 2.1) * .3); }
+  shapeShell(open, 0); bossCore.scale.setScalar(1 + boss.kick * .04);
+  mPlate.color.lerpColors(DARK, PEARL, open * .75); mPlate.emissive.setHex(0x1c0826).lerp(WARM, open * .3 + boss.kick * .08);
+  mTorn.color.lerpColors(DARK_WING, PEARL, open * .7); mTorn.emissive.setHex(0x1a0824);
+  mCore.color.lerpColors(CORE, LIGHT, Math.min(1, open * 1.2 + boss.kick * .12)); mBossEye.color.lerpColors(EYE, LIGHT, open);
+  bossLight.material.color.setHex(0xd857ae).lerp(GOLD, open); bossLight.material.opacity = .4 + open * .5; bossLight.scale.setScalar(13);
+
+  // Slow dark orbs, more of them once the shell is half open
+  boss.shot -= here > .9 ? dt : 0;
+  if (boss.shot <= 0) {
+    const n = open < .5 ? 3 : 5, aim = M.clamp((p.x - q.x) / Math.max(8, p.z - q.z), -.5, .5);
+    for (let i = 0; i < n; i++) { const a = aim + (i - (n - 1) / 2) * .3; addOrb(q.x + a * 3, q.z + 3, a * 10, 10); }
+    boss.shot = open < .5 ? 2.1 : 1.9; tone(147, .3, .04, 'triangle', .7);
+  }
+  if (game.safe <= 0 && Math.hypot(q.x - p.x, q.z - p.z) < BOSS.r + .45) hurt();
+  return game.mode !== 'play';
+}
+function moveOrbs(dt) {                                // returns true if the game just ended
+  const p = angel.position;
+  for (let i = orbs.length - 1; i >= 0; i--) {
+    const o = orbs[i], q = o.g.position;
+    q.x += o.vx * dt; q.z += o.vz * dt; o.g.rotation.y += dt * 3;
+    const d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (active('aegis') && d < 2.4) { shellPulse = 1; dissolveOrb(i); }
+    else if (game.safe <= 0 && d < .9) { dissolveOrb(i); hurt(); if (game.mode !== 'play') return true; }
+    else if (q.z > 16) removeOrb(i);
+  }
+  return false;
+}
 
 /* ---------- Sound ---------- */
 let audio, soundOn = true;
@@ -842,8 +1010,8 @@ function start() {
   while (enemies.length) removeEnemy(0);
   while (waves.length) removeWave(0);
   while (gifts.length) removeGift(0);
-  groups.length = 0;
-  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', stage: 0, gift: 14, vx: 0, vy: 0 });
+  groups.length = 0; resetBoss();
+  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', nextBoss: BOSS.first, bossIn: 0, stage: 0, gift: 14, vx: 0, vy: 0 });
   dragX = -angel.position.x; dragY = angel.position.z - home;    // glide to the starting place
   hud(); play(); say(STAGES[0]);
 }
@@ -870,6 +1038,10 @@ function go() {
   game.mode === 'pause' ? play() : start();
 }
 
+function reachStage() {
+  const stage = Math.min(STAGES.length - 1, Math.floor(game.souls / 25));
+  if (stage > game.stage) { game.stage = stage; say(STAGES[stage]); }
+}
 function purify(e, scored) {
   e.healed = 0; e.soul.visible = true;
   e.dark.material.color.set(0xffdf8a); e.dark.material.opacity = 1;
@@ -878,8 +1050,7 @@ function purify(e, scored) {
   game.souls++; hud();
   const n = SCALE[game.souls % SCALE.length];
   tone(n, .7, .07); tone(n * 1.5, .9, .035);
-  const stage = Math.min(STAGES.length - 1, Math.floor(game.souls / 25));
-  if (stage > game.stage) { game.stage = stage; say(STAGES[stage]); }
+  reachStage();
   if (e.kind === 'brute') spawnGift(game.lives < 3 && Math.random() < .5 ? 'life' : pickBuff(), e.g.position.x, e.g.position.z);
 }
 function hurt() {
@@ -963,7 +1134,13 @@ function simulate(dt) {
   if (faded) hud();
   if ((auto || keys.has('Space')) && game.cool <= 0) { fire(); game.cool = active('swift') ? .16 : .24; }
 
-  if (game.spawn <= 0) {
+  // The boss: normal groups pause from its call until it is healed
+  if (!boss.on && !game.bossIn && game.souls >= game.nextBoss) { game.bossIn = 2.6; game.nextBoss += BOSS.every; }
+  if (game.bossIn) { game.bossIn = Math.max(0, game.bossIn - dt); if (!game.bossIn) summonBoss(); }
+  if (boss.on && moveBoss(dt)) return;
+  if (moveOrbs(dt)) return;
+
+  if (game.spawn <= 0 && !game.bossIn && !(boss.on && boss.healed < 0)) {
     game.spawn = spawnGroup() * M.lerp(.95, .5, level) * rand(.85, 1.15);
   }
   if (game.gift <= 0) {
@@ -980,6 +1157,9 @@ function simulate(dt) {
       const ahead = q.z - e.g.position.z;
       if (ahead > 0 && ahead < near && Math.abs(e.g.position.x - q.x) < 2.8) { near = ahead; target = e.g.position; }
     }
+    if (!target && boss.on && boss.healed < 0) {
+      const b = boss.g.position; if (q.z > b.z && q.z - b.z < near && Math.abs(b.x - q.x) < BOSS.r + 1.5) target = b;
+    }
     if (target) {
       const k = ease(9, dt);
       w.vx += (M.clamp((target.x - q.x) * 6, -9, 9) - w.vx) * k;
@@ -995,6 +1175,14 @@ function simulate(dt) {
         burst(w.mercy ? d : q, w.mercy ? MERCY : LIGHT, 5 * w.power, 4);
         if (e.hp <= 0) purify(e, true); else tone(392, .18, .03);
       }
+    }
+    for (let j = orbs.length - 1; j >= 0 && !spent; j--) {
+      const d = orbs[j].g.position;
+      if (Math.abs(d.z - q.z) < .6 + 40 * dt && Math.abs(d.x - q.x) < .5 + .8 * w.size) { dissolveOrb(j); spent = !w.mercy; }
+    }
+    if (!spent && boss.on && boss.healed < 0 && !w.touched.has(boss)) {
+      const d = boss.g.position;
+      if (q.z < d.z + 3 && q.z > d.z - 4 && Math.abs(d.x - q.x) < BOSS.r + .8 * w.size) { w.touched.add(boss); spent = !w.mercy; healBoss(w.power, q); }
     }
     if (spent) removeWave(i);
   }
