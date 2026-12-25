@@ -544,12 +544,12 @@ batShape.moveTo(0, 0); batShape.lineTo(1.7, .7); batShape.lineTo(1.35, 0); batSh
 const batGeo = new THREE.ShapeGeometry(batShape);
 
 const TYPES = {
-  imp:    { hp: 1, r: 1.3, speed: 15, color: 0x6b1f5e, track: .5 },
-  wraith: { hp: 2, r: 1.3, speed: 13, color: 0x3d2478, track: .25 },
-  brute:  { hp: 6, r: 2.1, speed: 9,  color: 0x541a3c, track: .35 },
+  imp:    { hp: 1, r: 1.3, color: 0x6b1f5e },
+  wraith: { hp: 2, r: 1.3, color: 0x3d2478 },
+  brute:  { hp: 6, r: 2.1, color: 0x541a3c },
 };
 const enemies = [];
-function spawnEnemy(kind) {
+function spawnEnemy(kind, group = null, off = null) {
   const T = TYPES[kind], g = new THREE.Group(), shell = new THREE.Group(), soul = new THREE.Group();
   const mat = lambert(T.color, 0x2b0828, { flatShading: true, side: THREE.DoubleSide });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff5a4d });
@@ -583,10 +583,50 @@ function spawnEnemy(kind) {
   soul.visible = false;
 
   g.add(shell, soul, dark);
-  g.position.set(rand(-boundX, boundX) * .95, rand(boundLow, boundHigh), -88);
+  if (group) g.position.set(group.x + off.x, group.y, group.z + off.z);
   scene.add(g);
-  enemies.push({ kind, T, g, shell, soul, soulWings, dark, mat, eyeMat, soulMat, ringMat, flaps, hp: T.hp,
-    base: C(T.color), healed: -1, phase: rand(0, 6), sway: kind === 'wraith' ? rand(2.5, 4) : .6, speed: T.speed * rand(.9, 1.15) });
+  enemies.push({ kind, T, g, group, off, shell, soul, soulWings, dark, mat, eyeMat, soulMat, ringMat, flaps, hp: T.hp,
+    base: C(T.color), healed: -1, phase: rand(0, 6) });
+}
+
+/* ---------- Demon groups: 3 or 5 flying in formation ----------
+   hold  - centred, keeps its place and comes straight on
+   sweep - crosses from left to right while drifting down the screen */
+const groups = [];
+const SHAPES = {                         // k counts from the middle: -2 -1 0 1 2
+  wedge: k => ({ x: k, z: -Math.abs(k) * 2.4 }),
+  cup:   k => ({ x: k, z: Math.abs(k) * 2.2 }),
+  line:  k => ({ x: k, z: 0 }),
+  file:  k => ({ x: k * .75, z: k * 3.4 }),   // a slanted ribbon, used by sweeps
+};
+const OPENING = [['hold', 3], ['sweep', 3], ['hold', 5], ['sweep', 5]];
+const SWEEP = { from: -84, to: 4 };
+function spawnGroup() {
+  let [move, size] = OPENING[game.wave] || [Math.random() < .5 ? 'hold' : 'sweep', Math.random() < .5 ? 3 : 5];
+  if (game.wave >= OPENING.length && game.streak >= 2) move = game.lastMove === 'hold' ? 'sweep' : 'hold';
+  game.streak = move === game.lastMove ? game.streak + 1 : 1;
+  game.lastMove = move; game.wave++;
+
+  const names = move === 'hold' ? ['wedge', 'cup', 'line'] : ['file', 'wedge'];
+  const shape = SHAPES[names[Math.floor(Math.random() * names.length)]];
+  const roll = Math.random(), mid = (size - 1) / 2;
+  const leader = game.souls >= 10 && roll < .3 ? 'brute' : game.souls >= 4 && roll < .7 ? 'wraith' : 'imp';
+  const others = game.souls >= 20 && Math.random() < .3 ? 'wraith' : 'imp';
+  const gap = Math.min(3, boundX * .42) * (leader === 'brute' ? 1.2 : 1);
+  const group = { move, x: 0, y: rand(-1.5, 2.5), z: SWEEP.from, speed: (move === 'hold' ? 14 : 12.5) * (leader === 'brute' ? .8 : 1), size };
+  steerGroup(group, 0);
+  groups.push(group);
+  for (let k = -mid; k <= mid; k++) {
+    const o = shape(k); o.x *= gap;
+    spawnEnemy(k === 0 ? leader : others, group, o);
+  }
+  return size;
+}
+function steerGroup(o, dt) {
+  o.step = o.speed * (1 + Math.min(1, game.souls / 120) * .6) * dt;
+  o.z += o.step;
+  if (o.z < -6) o.y += M.clamp(angel.position.y - o.y, -3, 3) * .6 * dt;     // the whole group settles to his height
+  if (o.move === 'sweep') o.x = M.lerp(-2.6, 1.15, (o.z - SWEEP.from) / (SWEEP.to - SWEEP.from)) * boundX;
 }
 function removeEnemy(i) {
   const e = enemies[i];
@@ -700,7 +740,7 @@ const SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
 
 /* ---------- Game state ---------- */
 const MAX_LIVES = 5;
-const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
+const game = { mode: 'title', souls: 0, lives: 3, time: 0, spawn: 0, cool: 0, safe: 0, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', swing: 0, side: 1, stage: 0, gift: 0, vx: 0, vy: 0 };
 let auto = TOUCH, best = 0;
 try { best = +localStorage.getItem('paladin-angel-best') || 0; } catch {}
 
@@ -729,7 +769,8 @@ function start() {
   while (enemies.length) removeEnemy(0);
   while (waves.length) removeWave(0);
   while (gifts.length) removeGift(0);
-  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', stage: 0, gift: 14, vx: 0, vy: 0 });
+  groups.length = 0;
+  Object.assign(game, { souls: 0, lives: 3, time: 0, spawn: .4, cool: 0, safe: 1.5, buffs: { dawn: 0, mercy: 0, aegis: 0, swift: 0 }, lastBuff: '', wave: 0, streak: 0, lastMove: '', stage: 0, gift: 14, vx: 0, vy: 0 });
   hud(); play(); say(STAGES[0]);
 }
 function play() {
@@ -849,9 +890,7 @@ function simulate(dt) {
   if ((auto || keys.has('Space')) && game.cool <= 0) { fire(); game.cool = active('swift') ? .16 : .24; }
 
   if (game.spawn <= 0) {
-    const r = Math.random();
-    spawnEnemy(game.souls >= 10 && r < .13 ? 'brute' : game.souls >= 4 && r < .45 ? 'wraith' : 'imp');
-    game.spawn = M.lerp(1.15, .42, level) * rand(.75, 1.25);
+    game.spawn = spawnGroup() * M.lerp(.95, .5, level) * rand(.85, 1.15);
   }
   if (game.gift <= 0) {
     spawnGift(game.lives < 3 ? 'life' : pickBuff(), rand(-boundX, boundX), rand(boundLow, boundHigh), -80);
@@ -901,6 +940,8 @@ function simulate(dt) {
     } else if (g.position.z > 14) removeGift(i);
   }
 
+  for (const o of groups) steerGroup(o, dt);
+  while (groups.length && groups[0].z > 40) groups.shift();
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i], q = e.g.position;
     if (e.healed >= 0) {                       // purified: corruption melts away and the soul ascends
@@ -919,13 +960,13 @@ function simulate(dt) {
     }
     e.phase += dt;
     e.kick = Math.max(0, (e.kick || 0) - dt * 6);
-    q.z += e.speed * (1 + level * .6) * (1 - e.kick * .5) * dt;
-    if (q.z < -6) {
-      q.x += (Math.cos(e.phase * 1.7) * e.sway + M.clamp(p.x - q.x, -3, 3) * e.T.track) * dt;
-      q.y += M.clamp(p.y - q.y, -3, 3) * e.T.track * dt;
+    if (e.group) {                             // hold formation, with a little life of its own
+      q.z += e.group.step * (1 - e.kick * .5);
+      q.x = e.group.x + e.off.x + Math.sin(e.phase * 1.3) * .18;
+      q.y = e.group.y + Math.sin(e.phase * 1.9) * .28;
     }
     e.mat.color.lerpColors(LIGHT, e.base, M.lerp(.45, 1, e.hp / e.T.hp));
-    e.shell.rotation.z = Math.sin(e.phase * 2) * .18;
+    e.shell.rotation.z = Math.sin(e.phase * 2) * .18 - (e.group?.move === 'sweep' ? .3 : 0);   // sweeping groups lean into their path
     e.shell.scale.setScalar(1 + e.kick * .18);
     e.flaps.forEach(f => f.rotation.y = Math.sin(e.phase * 11) * .6 * f.scale.x);
     if (e.kind === 'brute') e.shell.rotation.z = e.phase * .5;
