@@ -372,8 +372,9 @@ featherShape.quadraticCurveTo(-.24, .6, 0, 1);
 featherShape.quadraticCurveTo(.24, .6, .1, 0);
 const featherGeo = new THREE.ShapeGeometry(featherShape, 6).rotateX(Math.PI / 2);
 
-/* ---------- The Angel: an original "Herald of Dawn" in silver plate ----------
-   Emblem: a rising eight-point star, worn on the back where the player always sees it. */
+/* ---------- The Angel: an original paladin archangel ----------
+   Antique gold plate, white hood and robes, sun-ray halo, sword and shield.
+   His emblem, a flared cross on a sunburst, is worn on the back where the player always sees it. */
 const angel = new THREE.Group();
 
 // A small studio of light, reflected only by his armor
@@ -383,19 +384,23 @@ function armorReflections() {
     const m = mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: C(color).multiplyScalar(power), side: THREE.DoubleSide }), x, y, z);
     m.lookAt(0, 0, 0); room.add(m);
   };
-  room.add(new THREE.Mesh(new THREE.SphereGeometry(20, 16, 12), new THREE.MeshBasicMaterial({ color: 0x3d4a80, side: THREE.BackSide })));
-  panel(0xffffff, 4, 9, 5, -5, 10, 6); panel(0xdce8ff, 2.2, 4, 12, 11, 5, 4); panel(0xffe2b0, 2.4, 16, 3, 0, 2, -12); panel(0x9fc4ff, 1.2, 14, 4, 0, -8, 4);
+  room.add(new THREE.Mesh(new THREE.SphereGeometry(20, 16, 12), new THREE.MeshBasicMaterial({ color: 0x4a4660, side: THREE.BackSide })));
+  panel(0xffffff, 4, 9, 5, -5, 10, 6); panel(0xfff0d8, 2.2, 4, 12, 11, 5, 4); panel(0xffe2b0, 2.4, 16, 3, 0, 2, -12); panel(0xc9b8ff, .9, 14, 4, 0, -8, 4);
   const map = pm.fromScene(room, .03).texture; pm.dispose();
   return map;
 }
 const envMap = armorReflections();
 const metal = (color, roughness, emissive = 0, flatShading = true) =>
   new THREE.MeshStandardMaterial({ color, roughness, emissive, metalness: .85, envMap, envMapIntensity: 1.15, flatShading });
-const mSilver = metal(0xdbe2f0, .3, 0x141a2c), mSteel = metal(0x8a97b8, .42, 0x0c1122), mGold = metal(0xdcbc78, .34, 0x2a1c08);
-const mSmooth = metal(0xdbe2f0, .27, 0x141a2c, false);
-const RUNE = C(0xa9d4ff);
+const mGold = metal(0xdca23c, .36, 0x2c1a04), mTrim = metal(0xffd47a, .26, 0x4a3008), mBronze = metal(0x6d4d22, .5, 0x140c02);
+const mSmooth = metal(0xdca23c, .32, 0x2c1a04, false);
+const mWhite = lambert(0xfbf7ee, 0x4b4656), mWhiteFlat = lambert(0xfbf7ee, 0x4b4656, { flatShading: true, side: THREE.DoubleSide });
+const mHood = lambert(0xe9e4dc, 0x35313f, { side: THREE.DoubleSide });
+const mEmblem = lambert(0xb87416, 0x3a1f02, { flatShading: true });          // deep gold, always readable on white
+const mVoid = new THREE.MeshBasicMaterial({ color: 0x07060c });
+const RUNE = C(0xffe3a0);
 const mRune = new THREE.MeshBasicMaterial({ color: RUNE });
-const mHalo = new THREE.MeshBasicMaterial({ color: 0xffe9b8 });
+const mHalo = new THREE.MeshBasicMaterial({ color: 0xffd98a });
 
 // A flat plate cut from [x, y] points, with bevelled edges that catch the light
 function plate(points, depth, mat, bevel = .025) {
@@ -404,190 +409,272 @@ function plate(points, depth, mat, bevel = .025) {
   return new THREE.Mesh(g, mat);
 }
 const place = (m, x, y, z, rx = 0, ry = 0, rz = 0) => { m.position.set(x, y, z); m.rotation.set(rx, ry, rz); return m; };
-function rune(parent, x1, y1, x2, y2, z, width = .022) {   // a thin line of light
-  const dx = x2 - x1, dy = y2 - y1;
-  const m = mesh(new THREE.BoxGeometry(width, Math.hypot(dx, dy), .015), mRune, (x1 + x2) / 2, (y1 + y2) / 2, z);
-  m.rotation.z = -Math.atan2(dx, dy); parent.add(m);
+
+// The flared cross of his order: up, side and down are arm lengths, w the width at the centre
+function cross(up, side, down, w, depth, mat, bevel = .015) {
+  const g = new THREE.Group();
+  [up, side, down, side].forEach((l, i) => {            // each arm flares, then ends in a point
+    const a = plate([[-w * .5, 0], [-w * .42, l * .72], [-w * 1.05, l * .84], [0, l], [w * 1.05, l * .84], [w * .42, l * .72], [w * .5, 0]], depth, mat, bevel);
+    a.rotation.z = -i * Math.PI / 2; g.add(a);
+  });
+  const heart = mesh(new THREE.OctahedronGeometry(w * .95), mat, 0, 0, depth); heart.scale.z = .5; g.add(heart);
+  return g;
+}
+// Sunburst: a ring with alternating long and short rays
+function sunburst(radius, long, rays, mat, ring = .035, flat = .03) {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.TorusGeometry(radius, ring, 6, 40), mat));
+  for (let i = 0; i < rays; i++) {
+    const a = i / rays * Math.PI * 2, len = long * (i % 2 ? .5 : 1), ray = mesh(new THREE.ConeGeometry(ring * 1.1, len, 4), mat, Math.sin(a) * (radius + len / 2), Math.cos(a) * (radius + len / 2));
+    ray.rotation.z = -a; ray.scale.z = flat / ring; g.add(ray);
+  }
+  return g;
+}
+// Joins the still parts of a group into one mesh per material, so all this detail stays light to draw
+function fuse(group, keep = []) {
+  group.updateMatrixWorld(true);
+  const home = group.matrixWorld.clone().invert(), byMat = new Map(), gone = [];
+  const walk = o => {
+    if (keep.includes(o)) return;
+    if (o.isMesh && !o.isInstancedMesh) {
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+      g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(home, o.matrixWorld));
+      if (!byMat.has(o.material)) byMat.set(o.material, []);
+      byMat.get(o.material).push(g); gone.push(o);
+    }
+    [...o.children].forEach(walk);
+  };
+  [...group.children].forEach(walk);
+  gone.forEach(o => o.removeFromParent());
+  for (const [mat, list] of byMat) {
+    const out = new THREE.BufferGeometry();
+    for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+      const a = new Float32Array(list.reduce((n, g) => n + g.attributes.position.count, 0) * size); let at = 0;
+      for (const g of list) { if (g.attributes[name]) a.set(g.attributes[name].array, at); at += g.attributes.position.count * size; }
+      out.setAttribute(name, new THREE.BufferAttribute(a, size));
+    }
+    group.add(new THREE.Mesh(out, mat));
+  }
 }
 
 /* Body space: +y runs towards the head, +z is his back (the side facing the camera) */
 const body = new THREE.Group();
 body.rotation.x = -1.02;
 const BULK = 1.18; body.scale.setScalar(BULK);
-const torso = mesh(new THREE.CylinderGeometry(.56, .33, 1.0, 10), mSteel, 0, .3); torso.scale.z = .66;
+const torso = mesh(new THREE.CylinderGeometry(.58, .34, 1.0, 10), mBronze, 0, .3); torso.scale.z = .66;
 body.add(torso);
 
-// Backplate, shoulder yoke and gold keel
+// Back: gold frame, white enamel, and the great cross on its sunburst
 const back = new THREE.Group(); back.position.z = .3; back.rotation.x = .1; body.add(back);
-back.add(place(plate([[-.5, .72], [-.56, .42], [-.3, -.18], [0, -.36], [.3, -.18], [.56, .42], [.5, .72], [.2, .84], [-.2, .84]], .07, metal(0x8f9dbd, .55, 0x10162a)), 0, 0, 0));
-back.add(place(plate([[-.2, .8], [-.11, .62], [0, .54], [.11, .62], [.2, .8]], .05, mGold, .015), 0, 0, .08));
-for (const s of [-1, 1]) {
-  rune(back, s * .45, .6, s * .4, .36, .105); rune(back, s * .4, .36, s * .1, -.16, .105);
-  rune(back, s * .16, -.02, 0, -.14, .105, .016);
-}
-// Dawn star
-const star = new THREE.Group(); star.position.set(0, .3, .12); back.add(star);
-for (let i = 0; i < 8; i++) {
-  const long = i % 2 === 0, len = long ? .25 : .14, a = i * Math.PI / 4;
-  const ray = plate([[-.035, .05], [0, len], [.035, .05]], .01, long ? mHalo : mRune, .004);
-  ray.rotation.z = a; star.add(ray);
-}
-star.add(mesh(new THREE.OctahedronGeometry(.065), mHalo, 0, 0, .02));
-const starGlow = glow(0xbfdcff, .95, .4); star.add(starGlow); starGlow.position.z = .1;
+const backShape = k => [[-.5, .74], [-.58, .42], [-.32, -.2], [0, -.42], [.32, -.2], [.58, .42], [.5, .74], [.2, .86], [-.2, .86]].map(([x, y]) => [x * k, .2 + (y - .2) * k]);
+back.add(plate(backShape(1), .07, mGold), place(plate(backShape(.8), .02, mWhiteFlat, .01), 0, 0, .09));
+back.add(place(sunburst(.2, .15, 16, mEmblem, .018, .02), 0, .4, .13), place(cross(.4, .34, .68, .12, .05, mEmblem), 0, .4, .15));
+const crossGlow = glow(0xffd58a, 1.3, .25); crossGlow.position.set(0, .35, .22); back.add(crossGlow);
 
-// Waist: gold girdle and two rings of overlapping tassets
-const girdle = mesh(new THREE.CylinderGeometry(.35, .38, .13, 10), mGold, 0, -.25); girdle.scale.z = .75; body.add(girdle);
+// Waist: girdle, pointed gold hip plates over darker ones
+const girdle = mesh(new THREE.CylinderGeometry(.36, .4, .15, 10), mTrim, 0, -.27); girdle.scale.z = .75; body.add(girdle);
 for (let ring = 0; ring < 2; ring++) for (let i = 0; i < 8; i++) {
   const a = (i + ring * .5) / 8 * Math.PI * 2, holder = new THREE.Group();
-  const t = plate([[-.13, 0], [-.17, -.32], [0, -.47], [.17, -.32], [.13, 0]], .03, ring ? mSilver : mSteel, .015);
-  if (ring) rune(t, 0, -.08, 0, -.34, .055, .016);
-  holder.rotation.y = a; holder.position.y = ring ? -.29 : -.38;
-  t.position.z = ring ? .33 : .3; t.rotation.x = -.26; holder.scale.z = 1; holder.add(t); body.add(holder);
+  const t = plate([[-.14, 0], [-.19, -.32], [0, -.52], [.19, -.32], [.14, 0]], .03, ring ? mGold : mBronze, .015);
+  if (ring) t.add(place(plate([[-.03, -.04], [0, -.42], [.03, -.04]], .02, mTrim, .01), 0, 0, .05));
+  holder.rotation.y = a; holder.position.y = ring ? -.3 : -.4;
+  t.position.z = ring ? .34 : .31; t.rotation.x = -.28; holder.add(t); body.add(holder);
 }
 
-// Legs: thigh, winged-chevron knee, greave and pointed sabaton
+// Legs: dark thigh, pointed knee, gold greave with a raised ridge, layered sabaton
 for (const s of [-1, 1]) {
   const leg = new THREE.Group(); leg.position.set(s * .2, -.5, 0); leg.rotation.set(s > 0 ? .1 : -.12, 0, s * .05);
-  leg.add(mesh(new THREE.CylinderGeometry(.18, .14, .75, 7), mSteel, 0, -.35));
+  leg.add(mesh(new THREE.CylinderGeometry(.18, .15, .75, 7), mBronze, 0, -.35));
   const shin = new THREE.Group(); shin.position.y = -.74; shin.rotation.x = s > 0 ? -.28 : -.1; leg.add(shin);
-  shin.add(mesh(new THREE.OctahedronGeometry(.17), mGold), mesh(new THREE.CylinderGeometry(.17, .1, .8, 6), mSilver, 0, -.46),
-    mesh(new THREE.CylinderGeometry(.115, .125, .06, 6), mGold, 0, -.84));
-  rune(shin, 0, -.18, 0, -.68, .165, .018);
-  const foot = mesh(new THREE.ConeGeometry(.12, .44, 5), mSilver, 0, -1.08); foot.rotation.x = Math.PI; shin.add(foot);
+  const knee = mesh(new THREE.OctahedronGeometry(.18), mTrim); knee.scale.y = 1.3;
+  shin.add(knee, mesh(new THREE.CylinderGeometry(.18, .11, .8, 6), mGold, 0, -.46),
+    place(plate([[-.05, 0], [0, -.72], [.05, 0]], .02, mTrim, .012), 0, -.12, .15),
+    mesh(new THREE.CylinderGeometry(.125, .135, .07, 6), mTrim, 0, -.84));
+  const foot = mesh(new THREE.ConeGeometry(.13, .46, 5), mGold, 0, -1.09); foot.rotation.x = Math.PI; shin.add(foot);
   body.add(leg);
 }
 
-// Two long surcoat panels stream behind him
-const cloth = document.createElement('canvas'); cloth.width = 64; cloth.height = 256;
+// Robes: three long white panels, gold bordered, each closing on a cross
+const cloth = document.createElement('canvas'); cloth.width = 128; cloth.height = 512;
 {
   const g = cloth.getContext('2d');
-  g.fillStyle = '#eef2ff'; g.fillRect(0, 0, 64, 256);
-  g.strokeStyle = '#d2b06a'; g.lineWidth = 7; g.strokeRect(3, -8, 58, 261);
-  g.strokeStyle = '#8fbdf0'; g.lineWidth = 3;
-  for (let y = 150; y < 235; y += 20) { g.beginPath(); g.moveTo(15, y - 11); g.lineTo(32, y); g.lineTo(49, y - 11); g.stroke(); }
+  g.fillStyle = '#faf6ec'; g.fillRect(0, 0, 128, 512);
+  g.fillStyle = 'rgba(150,140,170,.16)'; for (const x of [34, 62, 92]) g.fillRect(x, 0, 7, 512);   // soft folds
+  g.strokeStyle = '#d09a35'; g.lineWidth = 11; g.strokeRect(4, -12, 120, 520);
+  g.lineWidth = 2.5; g.strokeRect(17, -12, 94, 502);
+  const arm = (x, y, l, w, a) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(-w / 2, 0); g.lineTo(-w / 2, -l * .75); g.lineTo(-w, -l * .86); g.lineTo(0, -l); g.lineTo(w, -l * .86); g.lineTo(w / 2, -l * .75); g.lineTo(w / 2, 0); g.fill(); g.restore(); };
+  g.fillStyle = '#c98f2a';
+  arm(64, 382, 50, 11, 0); arm(64, 382, 74, 11, Math.PI); arm(64, 382, 36, 11, Math.PI / 2); arm(64, 382, 36, 11, -Math.PI / 2);
+  g.lineWidth = 3.5;
+  for (const s of [-1, 1]) for (const [y, r] of [[470, 13], [446, 9]]) { g.beginPath(); g.arc(64 + s * 25, y, r, 0, Math.PI * 1.5, s < 0); g.stroke(); }   // scrollwork at the hem
 }
-const clothMap = new THREE.CanvasTexture(cloth); clothMap.colorSpace = THREE.SRGBColorSpace;
-const mCloth = lambert(0xffffff, 0x2f3860, { map: clothMap, side: THREE.DoubleSide });
-const panels = [-1, 1].map(s => {
-  const g = new THREE.PlaneGeometry(.42, 2.3, 2, 12).translate(0, -1.15, 0), pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) * (1 - pos.getY(i) * .22));
-  const m = place(new THREE.Mesh(g, mCloth), s * .4, -.32, .12, 0, s * .35, s * .13);
-  m.frustumCulled = false; body.add(m);
-  return { pos, s };
+const clothMap = new THREE.CanvasTexture(cloth); clothMap.colorSpace = THREE.SRGBColorSpace; clothMap.anisotropy = 4;
+const mCloth = lambert(0xffffff, 0x3d3848, { map: clothMap, side: THREE.DoubleSide });
+const panels = [[-.42, .5, 2.75, .26], [0, .46, 2.45, 0], [.42, .5, 2.75, -.26]].map(([x, width, length, turn], n) => {
+  const g = new THREE.PlaneGeometry(width, length, 4, 14).translate(0, -length / 2, 0), pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i), y = pos.getY(i), k = -y / length;
+    pos.setXY(i, px * (1 + k * .55), y - k ** 6 * (width / 2 - Math.abs(px)) * .9);        // widens, and ends in a point
+  }
+  const m = place(new THREE.Mesh(g, mCloth), x, -.34, n === 1 ? .3 : .16, 0, -turn * 1.2, -turn);
+  body.add(m);
+  return { mesh: m, pos, s: n * 1.7 };
 });
 
-// Gorget and open-backed helm with a low swept crest
-body.add(mesh(new THREE.CylinderGeometry(.2, .3, .2, 9), mGold, 0, .88));
-const head = new THREE.Group(); head.position.set(0, 1.16, 0); head.rotation.x = .25; body.add(head);
-const helm = mesh(new THREE.SphereGeometry(.265, 16, 12), mSmooth); helm.scale.set(.94, 1.12, 1.08);
-const brow = mesh(new THREE.TorusGeometry(.262, .03, 6, 24), mGold, 0, .05); brow.rotation.x = Math.PI / 2 - .15;
-const crest = plate([[-.02, .24], [.14, .44], [.4, .3], [.5, .02], [.3, -.12], [.27, .1], [.16, .22]], .03, mGold, .015);
-crest.rotation.y = -Math.PI / 2; crest.position.x = .015;
-head.add(helm, brow, crest);
-for (const s of [-1, 1]) {
-  const cheek = plate([[0, .16], [.3, .3], [.2, .02], [.06, -.2]], .02, mSilver, .012);
-  cheek.rotation.y = -Math.PI / 2 + s * .22; cheek.position.set(s * .25, 0, .0); head.add(cheek);
+// Hood: white cloth drawn to a soft point, gold hem, darkness within
+const head = new THREE.Group(); head.position.set(0, 1.12, .06); head.rotation.x = .12; body.add(head);
+{
+  const g = new THREE.SphereGeometry(.34, 32, 20), pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i) / .34, y = pos.getY(i) / .34, z = pos.getZ(i) / .34;
+    const up = Math.max(0, y), low = Math.max(0, -y), around = Math.atan2(x, z);
+    x *= 1 - up * up * .45; z = z * (1 - up * up * .3) + up ** 3 * .34;                       // drawn to a soft point that falls back
+    const drape = 1 + low * 1.5 + Math.cos(around * 7) * .07 * (.35 + low * 1.6);              // folds, widening over the shoulders
+    x *= drape; z *= 1 + (drape - 1) * .75; y = y * 1.12 + up ** 4 * .3 - low * .55;
+    if (z < -.5) z = -.5 - (z + .5) * .1;                                                      // the opening
+    pos.setXYZ(i, x * .34, y * .34, z * .34);
+  }
+  g.computeVertexNormals();
+  const face = mesh(new THREE.SphereGeometry(.235, 14, 12), mVoid, 0, .02, -.1);
+  const hem = mesh(new THREE.TorusGeometry(.255, .03, 6, 26), mTrim, 0, .03, -.19); hem.scale.y = 1.25;
+  const cowlHem = mesh(new THREE.TorusGeometry(.5, .024, 6, 30), mTrim, 0, -.4, .05); cowlHem.rotation.x = Math.PI / 2 - .1; cowlHem.scale.y = .8;
+  head.add(new THREE.Mesh(g, mHood), face, hem, cowlHem);
 }
 
-// Crown of dawn: seven floating shards of light, like a sun half risen
-const halo = new THREE.Group(); halo.position.set(0, 1.18, .42); halo.rotation.x = .12; body.add(halo);
-for (let i = -3; i <= 3; i++) {
-  const a = i * .38, len = .24 - Math.abs(i) * .035, shard = mesh(new THREE.OctahedronGeometry(1), mHalo, Math.sin(a) * .54, Math.cos(a) * .54);
-  shard.scale.set(.032, len, .02); shard.rotation.z = -a; halo.add(shard);
-}
+// Halo: a double ring of light with sun rays
+const halo = sunburst(.68, .34, 24, mHalo, .034, .02); halo.position.set(0, 1.16, .34); halo.rotation.x = .12;
+halo.add(mesh(new THREE.TorusGeometry(.58, .013, 5, 40), mHalo));
+body.add(halo);
 
-// Pauldrons: three overlapping lames, gold rim, one line of light
-const SHOULDER = .6;
+// Pauldrons: great layered gold lames, a raised collar blade and a cross medallion
+const SHOULDER = .68;
 for (const s of [-1, 1]) {
-  const p = new THREE.Group(); p.position.set(s * SHOULDER, .7, .04); p.rotation.z = -s * .5; body.add(p);
-  [[.36, .1, mSilver], [.31, -.05, mSteel], [.27, -.19, mSilver]].forEach(([r, y, mat]) => {
-    const lame = mesh(new THREE.SphereGeometry(r, 9, 4, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, y); lame.scale.y = .82;
-    const rim = mesh(new THREE.TorusGeometry(r, .02, 5, 18), mGold, 0, y); rim.rotation.x = Math.PI / 2;
+  const p = new THREE.Group(); p.position.set(s * SHOULDER, .72, .04); p.rotation.z = -s * .5; body.add(p);
+  [[.44, .12, mGold], [.4, -.03, mBronze], [.37, -.13, mGold], [.32, -.27, mGold]].forEach(([r, y, mat]) => {
+    const lame = mesh(new THREE.SphereGeometry(r, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2), mat, 0, y); lame.scale.y = .8;
+    const rim = mesh(new THREE.TorusGeometry(r, .025, 5, 22), mTrim, 0, y); rim.rotation.x = Math.PI / 2;
     p.add(lame, rim);
   });
-  const line = mesh(new THREE.TorusGeometry(.335, .011, 5, 20, Math.PI), mRune, 0, .12); line.scale.y = .84; line.rotation.y = Math.PI / 2; p.add(line);
-  const fin = plate([[-.1, 0], [0, .34], [.1, 0]], .03, mGold, .012); fin.position.set(0, .34, -.015); p.add(fin);
+  for (const a of [-.62, 0, .62]) {                   // raised ribs across the top plate
+    const rib = mesh(new THREE.TorusGeometry(.44, .02, 5, 16, Math.PI), mTrim, 0, .12); rib.scale.y = .82; rib.rotation.y = Math.PI / 2 + a; p.add(rib);
+  }
+  const collar = plate([[-.24, 0], [-.2, .2], [.06, .42], [.24, .1], [.2, 0]].map(([x, y]) => [x * -s, y]), .035, mGold, .015); collar.position.set(-s * .2, .3, .0); collar.rotation.z = s * .25; p.add(collar);
+  const medal = new THREE.Group(); medal.position.set(-s * .02, .2, .41); medal.rotation.x = -.35;
+  medal.add(mesh(new THREE.CylinderGeometry(.15, .15, .03, 16).rotateX(Math.PI / 2), mBronze), mesh(new THREE.TorusGeometry(.15, .02, 5, 20), mTrim), place(cross(.13, .13, .13, .045, .02, mTrim, .008), 0, 0, .02));
+  p.add(medal);
 }
+fuse(body, [halo, crossGlow, ...panels.map(c => c.mesh)]);
+fuse(halo);
 angel.add(body);
 
-/* Wings: ridged feathers in four layers, hung from a jointed silver arm */
-const ridged = (() => {
-  const rows = 9, pos = [], col = [], idx = [], root = C(0xffffff), end = C(0xa8c4f4), c = new THREE.Color();
+/* Wings: ridged feathers in overlapping layers. Long separate primaries at the tips, gold light beneath. */
+const ridged = (tipColor, slim) => {
+  const rows = 10, pos = [], col = [], idx = [], root = C(0xffffff), end = C(tipColor), c = new THREE.Color();
   for (let i = 0; i < rows; i++) {
-    const t = i / (rows - 1), w = .15 * Math.pow(Math.sin(Math.PI * Math.min(.98, .16 + t * .84)), .55), y = -.13 * t * t;
-    pos.push(-w, y, t, 0, y + .045 * (1 - t), t, w * .8, y, t);
-    c.lerpColors(root, end, t ** 2.2);
-    for (const k of [.88, 1, .8]) col.push(c.r * k, c.g * k, c.b * k);
+    const t = i / (rows - 1), w = .15 * Math.pow(Math.sin(Math.PI * Math.min(.985, .16 + t * .84)), slim), y = -.15 * t * t;
+    pos.push(-w, y, t, 0, y + .05 * (1 - t), t, w * .75, y, t);
+    c.lerpColors(root, end, t ** 1.8);
+    for (const k of [.86, 1, .78]) col.push(c.r * k, c.g * k, c.b * k);
     if (i) for (const j of [0, 1]) { const a = (i - 1) * 3 + j, b = i * 3 + j; idx.push(a, b, a + 1, a + 1, b, b + 1); }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx); g.computeVertexNormals(); return g;
-})();
+};
+const LONG = ridged(0xf7dfae, .85), SHORT = ridged(0xf1e6d2, .5);
 const plume = (color, emissive) => lambert(color, emissive, { vertexColors: true, side: THREE.DoubleSide });
-const PLUMES = [plume(0xf2f5ff, 0x39446c), plume(0xffffff, 0x434c72), plume(0xffffff, 0x4c5474), plume(0xfff0d0, 0x57482c)];
-const ELBOW = 1.45, REACH = 3.15;
-const lead = t => -1.0 * Math.sin(Math.PI * Math.pow(t, .72)) * (1 - .25 * t);   // forward arch of the leading edge
+const mGoldFeather = new THREE.MeshBasicMaterial({ color: 0xffd285, side: THREE.DoubleSide });
+const ELBOW = 1.55, REACH = 3.45;
+const lead = t => -1.1 * Math.sin(Math.PI * Math.pow(t, .72)) * (1 - .25 * t);   // forward arch of the leading edge
+//            feathers, length, extra length at the tip, width, first, last, height, shape, material
+const LAYERS = [
+  [13, 1.86, 1.86, 1.5, .1, 1, .0, LONG, mGoldFeather],           // light glowing through from below
+  [14, 1.8, 1.78, 1.75, .06, 1, .05, LONG, plume(0xfffdf6, 0x4e4a5c)],
+  [19, 1.5, .75, 1.7, .05, .95, .1, SHORT, plume(0xffffff, 0x504c60)],
+  [19, 1.05, .5, 1.55, .05, .97, .16, SHORT, plume(0xffffff, 0x565264)],
+  [18, .68, .28, 1.35, .05, .98, .21, SHORT, plume(0xffffff, 0x5c5868)],
+  [18, .4, .1, 1.15, .04, .99, .26, SHORT, plume(0xfffaf0, 0x645e6a)],
+];
 function makeWing(side) {
   const inner = new THREE.Group(), outer = new THREE.Group();
-  inner.position.set(side * .4, .02, -.2);   // rooted at his flanks, below the backplate
+  inner.position.set(side * .42, .02, -.2);   // rooted at his flanks, below the backplate
   outer.position.set(side * ELBOW, 0, lead(ELBOW / REACH));
   inner.add(outer); angel.add(inner);
   const local = (t, y = 0) => { const x = t * REACH, far = x > ELBOW; return new THREE.Vector3(side * (far ? x - ELBOW : x), y, lead(t) - (far ? outer.position.z : 0)); };
-  [[17, 1.7, 1.45, 1.55], [16, 1.25, .95, 1.45], [15, .85, .55, 1.3], [14, .46, .3, 1.05]].forEach(([n, chord, grow, wide], layer) => {
+  LAYERS.forEach(([n, chord, grow, wide, from, to, y, geo, mat], layer) => {
     const sets = [[], []];
     for (let i = 0; i < n; i++) {
-      const t = .05 + i / (n - 1) * (layer ? .92 : .95), far = t * REACH > ELBOW;
-      dummy.position.copy(local(t, .035 + layer * .045 + i * .003));
-      dummy.rotation.set(0, side * (.3 + .96 * t ** 1.7), side * -.06);
-      dummy.scale.set(wide * (1 - .2 * t), 1, chord + grow * Math.sin(Math.PI * .5 * t) * (t > .9 ? .94 : 1));
+      const t = from + i / (n - 1) * (to - from), far = t * REACH > ELBOW, uneven = 1 + Math.sin(i * 2.4 + layer) * .05;
+      dummy.position.copy(local(t, y + i * .003));
+      dummy.rotation.set(0, side * (.28 + (layer < 2 ? 1.02 : .95) * t ** 1.6), side * -.06);
+      dummy.scale.set(wide * (1 - .25 * t), 1, (chord + grow * Math.sin(Math.PI * .5 * t)) * uneven * (t > .95 ? .95 : 1));
       dummy.updateMatrix(); sets[+far].push(dummy.matrix.clone());
     }
     sets.forEach((list, far) => {
-      const m = new THREE.InstancedMesh(ridged, PLUMES[layer], list.length); m.frustumCulled = false;
+      const m = new THREE.InstancedMesh(geo, mat, list.length); m.frustumCulled = false;
       list.forEach((x, i) => m.setMatrixAt(i, x)); (far ? outer : inner).add(m);
     });
   });
-  // Silver plates and a line of light along the leading edge
-  const SEG = 9, from = new THREE.Vector3(0, 0, 1);
+  // Soft rounded leading edge under the smallest feathers
+  const SEG = 10, from = new THREE.Vector3(0, 0, 1);
   for (let i = 0; i < SEG; i++) {
-    const t0 = i / SEG * .94, t1 = (i + 1) / SEG * .94, far = (t0 + t1) / 2 * REACH > ELBOW, parent = far ? outer : inner;
+    const t0 = i / SEG * .97, t1 = (i + 1) / SEG * .97, far = (t0 + t1) / 2 * REACH > ELBOW;
     const a = new THREE.Vector3(side * t0 * REACH, .16, lead(t0)), b = new THREE.Vector3(side * t1 * REACH, .16, lead(t1));
     if (far) { a.sub(outer.position); b.sub(outer.position); }
-    const r = .13 * (1 - i / SEG * .62), dir = b.clone().sub(a), len = dir.length(), q = new THREE.Quaternion().setFromUnitVectors(from, dir.normalize());
-    const bone = new THREE.Mesh(new THREE.CylinderGeometry(r * .72, r, len * 1.12, 6).rotateX(Math.PI / 2), i % 3 === 2 ? mGold : mSilver);
-    const lineMesh = new THREE.Mesh(new THREE.BoxGeometry(.02, .02, len * .8), mRune);
-    for (const m of [bone, lineMesh]) { m.quaternion.copy(q); m.position.copy(a).add(b).multiplyScalar(.5); parent.add(m); }
-    lineMesh.position.y += r * .92;
+    const r = .15 * (1 - i / SEG * .6), dir = b.clone().sub(a), len = dir.length();
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 8).rotateX(Math.PI / 2), mWhite);
+    m.quaternion.setFromUnitVectors(from, dir.normalize()); m.position.copy(a).add(b).multiplyScalar(.5); (far ? outer : inner).add(m);
   }
-  outer.add(mesh(new THREE.OctahedronGeometry(.17), mGold, 0, .2, 0));
+  fuse(inner, [outer]); fuse(outer);
   return { inner, outer, side };
 }
 const wings = [makeWing(-1), makeWing(1)];
 
-/* Greatsword, held in both hands. It points along -z from its pivot at his chest. */
-const sword = new THREE.Group(); sword.position.set(.16, -.1, -1.0);
-const mBlade = new THREE.MeshStandardMaterial({ color: 0xf3f7ff, metalness: .55, roughness: .22, envMap, envMapIntensity: 1.2, emissive: 0x9db8e8, emissiveIntensity: .45, flatShading: true });
-const mFuller = new THREE.MeshBasicMaterial({ color: 0xe6f2ff });
-const along = (geo, mat, z) => mesh(geo.rotateX(-Math.PI / 2), mat, 0, 0, z);
-const edge = (top, bottom, len) => new THREE.CylinderGeometry(top, bottom, len, 4).scale(1.25, 1, .24);
-sword.add(
-  along(edge(.17, .215, 2.55), mBlade, -2.5), along(edge(0, .17, .62), mBlade, -4.085),
-  along(new THREE.BoxGeometry(.05, 2.3, .115), mFuller, -2.4),
-  along(new THREE.CylinderGeometry(.05, .058, .85, 8), mSteel, -.72),
-  along(new THREE.OctahedronGeometry(.13), mGold, -.24), mesh(new THREE.OctahedronGeometry(.13), mRune, 0, .07, -1.2));
-for (const s of [-1, 1]) {      // guard shaped like a horizon with two rising rays
-  const g = plate([[0, -.1], [0, .12], [.34, .1], [.64, .3], [.52, .0], [.3, -.07]].map(([x, y]) => [s * x, y]), .07, mGold, .018);
-  g.rotation.x = -Math.PI / 2; g.position.set(0, -.035, -1.18); sword.add(g);
+/* Sword, held in his right hand. It points along -z from its pivot near the shoulder. */
+const GRIP = -.72;
+const sword = new THREE.Group(); sword.position.set(.5, -.08, -.95);
+const mBlade = new THREE.MeshStandardMaterial({ color: 0xe9ae48, metalness: .7, roughness: .28, envMap, envMapIntensity: 1.2, emissive: 0xc07818, emissiveIntensity: .45, flatShading: true });
+const mEdge = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
+{
+  const lie = (m, y = 0) => { const h = new THREE.Group(); h.rotation.x = -Math.PI / 2; h.position.y = y; h.add(m); sword.add(h); return m; };   // +y of a flat shape becomes "forward"
+  const bladeShape = k => [[-.2 * k, 0], [-.25 * k, .25], [-.2 * k, 2.1], [0, 2.95 + (k - 1) * .6], [.2 * k, 2.1], [.25 * k, .25], [.2 * k, 0]];
+  lie(plate(bladeShape(1.22), .02, mEdge, .01), -.02).position.y = 1.16;       // glowing edge
+  lie(plate(bladeShape(.86), .07, mBlade, .03), -.035).position.y = 1.18;      // golden blade
+  lie(plate([[-.045, 0], [-.03, 1.9], [0, 2.3], [.03, 1.9], [.045, 0]], .02, mEdge, .005), .06).position.y = 1.35;   // fuller
+  lie(cross(.42, .6, .3, .17, .08, mTrim, .02), -.03).position.y = 1.12;       // cross-shaped guard
+  lie(sunburst(.17, .1, 12, mGold, .02, .02), .08).position.y = 1.12;
+  const grip = mesh(new THREE.CylinderGeometry(.055, .06, .62, 8).rotateX(Math.PI / 2), mBronze, 0, 0, -.68), pommel = mesh(new THREE.OctahedronGeometry(.12), mTrim, 0, 0, -.33);
+  sword.add(grip, pommel);
 }
-const bladeGlow = [-1.9, -2.8, -3.7].map(z => { const g = glow(0xcfe4ff, 1.9, .3); g.position.z = z; sword.add(g); return g; });
+fuse(sword);
+const bladeGlow = [-1.9, -2.8, -3.7].map(z => { const g = glow(0xffc667, 1.9, .3); g.position.z = z; sword.add(g); return g; });
 angel.add(sword);
 
-/* Arms: simple two-bone reach from each shoulder to the grip */
+/* Shield, carried on his left forearm with its face turned up and outwards */
+const shield = new THREE.Group(); shield.position.set(-1.64, .42, -.82);
+{
+  const outline = k => {
+    const s = new THREE.Shape(); s.moveTo(0, .98 * k);
+    s.quadraticCurveTo(.2 * k, .74 * k, .62 * k, .72 * k); s.quadraticCurveTo(.68 * k, -.35 * k, 0, -1.15 * k);
+    s.quadraticCurveTo(-.68 * k, -.35 * k, -.62 * k, .72 * k); s.quadraticCurveTo(-.2 * k, .74 * k, 0, .98 * k); return s;
+  };
+  const slab = (k, depth, mat, z, bevel) => { const m = new THREE.Mesh(new THREE.ExtrudeGeometry(outline(k), { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 8 }), mat); m.position.z = z; return m; };
+  const tilt = new THREE.Group(); tilt.rotation.x = -1.15; shield.add(tilt);
+  tilt.add(slab(1, .06, mTrim, 0, .03), slab(.84, .02, mWhiteFlat, .08, .01));
+  tilt.add(place(sunburst(.2, .14, 16, mEmblem, .02, .02), 0, .12, .13), place(cross(.62, .42, .92, .14, .05, mEmblem), 0, .12, .14));
+  for (const s of [-1, 1]) for (const [x, y, r, a] of [[.36, .5, .1, 0], [.4, -.12, .09, 1.2], [.25, -.52, .075, 1.8]]) {      // scrollwork
+    const c = mesh(new THREE.TorusGeometry(r, .017, 4, 14, Math.PI * 1.5), mEmblem, s * x, y, .12); c.rotation.z = s > 0 ? a : Math.PI - a; tilt.add(c);
+  }
+  shield.rotation.set(0, .22, .3);
+}
+fuse(shield);
+angel.add(shield);
+
+/* Arms: simple two-bone reach from each shoulder to the sword grip or the shield strap */
 const UP = new THREE.Vector3(0, 1, 0), vA = new THREE.Vector3(), vB = new THREE.Vector3(), vE = new THREE.Vector3(), vD = new THREE.Vector3();
 const bone = (top, bottom, mat) => new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, 1, 7).translate(0, .5, 0), mat);
 const arms = [-1, 1].map(side => {
-  const a = { side, upper: bone(.11, .13, mSteel), fore: bone(.09, .15, mSilver), elbow: new THREE.Mesh(new THREE.OctahedronGeometry(.16), mGold), hand: new THREE.Mesh(new THREE.DodecahedronGeometry(.115), mSilver) };
+  const a = { side, upper: bone(.12, .15, mBronze), fore: bone(.1, .17, mGold), elbow: new THREE.Mesh(new THREE.OctahedronGeometry(.18), mTrim), hand: new THREE.Mesh(new THREE.DodecahedronGeometry(.12), mBronze) };
   angel.add(a.upper, a.fore, a.elbow, a.hand); return a;
 });
 function stretch(m, a, b) {
@@ -597,12 +684,13 @@ function stretch(m, a, b) {
 function poseArms() {
   for (const a of arms) {
     vA.set(a.side * SHOULDER, .62, 0).multiplyScalar(BULK).applyEuler(body.rotation).add(body.position);
-    vB.set(0, 0, a.side > 0 ? -.95 : -.52).applyEuler(sword.rotation).add(sword.position);
-    vE.copy(vA).add(vB).multiplyScalar(.5); vE.x += a.side * .3; vE.y -= .08; vE.z += .05;
+    if (a.side > 0) vB.set(0, 0, GRIP).applyEuler(sword.rotation).add(sword.position);
+    else vB.copy(shield.position).add(vD.set(.12, -.14, 0));
+    vE.copy(vA).add(vB).multiplyScalar(.5); vE.x += a.side * .22; vE.y -= .08; vE.z += .05;
     stretch(a.upper, vA, vE); stretch(a.fore, vE, vB); a.elbow.position.copy(vE); a.hand.position.copy(vB);
   }
 }
-const aura = glow(0xc9dcff, 7, .2); aura.position.y = -.3;
+const aura = glow(0xffe2b4, 7, .2); aura.position.y = -.3;
 angel.add(aura);
 angel.scale.setScalar(.66);
 angel.position.set(0, 0, -11);
@@ -1240,7 +1328,7 @@ function simulate(dt) {
 }
 
 let wingTime = 0;
-const BLADE = C(0x9db8e8), BLADE_DAWN = C(0xffb030), BLADE_GOLD = C(0xffd27a), BLADE_COOL = C(0xf0f6ff), HALO = C(0xffe9b8), WHITE = C(0xffffff), GLOW_COOL = C(0xcfe4ff), AURA = C(0xc9dcff);
+const BLADE = C(0xc07818), BLADE_DAWN = C(0xfff6dc), BLADE_GOLD = C(0xe9ae48), EDGE = C(0xffe9a8), HALO = C(0xffd98a), WHITE = C(0xffffff), GLOW_WARM = C(0xffc667), AURA = C(0xffe2b4);
 function animateAngel(time, dt, bank) {
   const p = angel.position, radiant = active('dawn');
   wingTime += dt * (active('swift') ? 6.5 : 3.7);
@@ -1270,15 +1358,16 @@ function animateAngel(time, dt, bank) {
   // Holy light breathes through the armor and flares with each swing
   const breath = .5 + .5 * Math.sin(time * 1.9);
   mRune.color.copy(RUNE).multiplyScalar(.72 + breath * .2 + game.swing * .3);
-  starGlow.material.opacity = .25 + breath * .15 + game.swing * .25;
+  crossGlow.material.opacity = .1 + breath * .1 + game.swing * .25;
   const warm = ease(6, dt);
-  mBlade.color.lerp(radiant ? BLADE_GOLD : BLADE_COOL, warm); mFuller.color.lerp(radiant ? GOLD : BLADE_COOL, warm);
+  mBlade.color.lerp(radiant ? WHITE : BLADE_GOLD, warm); mEdge.color.lerp(radiant ? WHITE : EDGE, warm);      // Dawnlight: the golden blade turns white
   mBlade.emissive.lerp(radiant ? BLADE_DAWN : BLADE, warm); aura.material.color.lerp(radiant ? GOLD : AURA, warm);
   mHalo.color.lerp(radiant ? WHITE : HALO, warm);
-  mBlade.emissiveIntensity = .4 + breath * .12 + game.swing * .35 + (radiant ? .25 : 0);
-  for (const g of bladeGlow) g.material.color.lerp(radiant ? GOLD : GLOW_COOL, warm);
-  for (const g of bladeGlow) g.material.opacity = .24 + breath * .06 + game.swing * .2 + (radiant ? .15 : 0);
-  halo.position.y = 1.18 + breath * .035;
+  mBlade.emissiveIntensity = .4 + breath * .12 + game.swing * .35 + (radiant ? .5 : 0);
+  for (const g of bladeGlow) g.material.color.lerp(radiant ? WHITE : GLOW_WARM, warm);
+  for (const g of bladeGlow) g.material.opacity = .24 + breath * .06 + game.swing * .2 + (radiant ? .3 : 0);
+  halo.position.y = 1.16 + breath * .03; halo.rotation.z = time * .06;
+  shield.position.y = .42 - beat * .04;
   aura.material.opacity = radiant ? .7 : .18;
   aura.scale.setScalar(radiant ? 9 : 7);
   angel.visible = !(game.mode === 'play' && game.safe > 0 && game.time > 1.5 && Math.sin(time * 28) > .35);
