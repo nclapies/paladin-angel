@@ -14,7 +14,7 @@
     Dawnlight       Each wave heals twice as deeply
     Mercy's Reach   Waves widen and pass through every demon they heal
     Aegis of Grace  An aura protects you and heals demons that touch it
-    Swift Wings     Fly and swing faster
+    Swift Wings     Fly and cast faster
     Rekindled Hope  Restores one life
 
   Three.js is loaded from a CDN, so an internet connection is needed.
@@ -104,7 +104,7 @@
 <div id="flash"></div>
 <div id="screen">
   <h1 id="title">Paladin Angel</h1>
-  <p id="text">Carry the dawn into the dark. Your sword wounds no one: its light frees demons from the devil's hold.</p>
+  <p id="text">Carry the dawn into the dark. Your light wounds no one: it frees demons from the devil's hold.</p>
   <p class="keys" id="keys"></p>
   <ul id="blessings" hidden></ul>
   <button id="go" type="button" disabled>Loading…</button>
@@ -373,7 +373,7 @@ featherShape.quadraticCurveTo(.24, .6, .1, 0);
 const featherGeo = new THREE.ShapeGeometry(featherShape, 6).rotateX(Math.PI / 2);
 
 /* ---------- The Angel: an original paladin archangel ----------
-   Antique gold plate, white hood and robes, sun-ray halo, sword and shield.
+   Antique gold plate, white hood and robes, sun-ray halo, holy light in his hands.
    His emblem, a flared cross on a sunburst, is worn on the back where the player always sees it. */
 const angel = new THREE.Group();
 
@@ -630,64 +630,38 @@ function makeWing(side) {
 }
 const wings = [makeWing(-1), makeWing(1)];
 
-/* Sword, held in his right hand. It points along -z from its pivot near the shoulder. */
-const GRIP = -.72;
-const sword = new THREE.Group(); sword.position.set(.5, -.08, -.95);
-const mBlade = new THREE.MeshStandardMaterial({ color: 0xe9ae48, metalness: .7, roughness: .28, envMap, envMapIntensity: 1.2, emissive: 0xc07818, emissiveIntensity: .45, flatShading: true });
-const mEdge = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
-{
-  const lie = (m, y = 0) => { const h = new THREE.Group(); h.rotation.x = -Math.PI / 2; h.position.y = y; h.add(m); sword.add(h); return m; };   // +y of a flat shape becomes "forward"
-  const bladeShape = k => [[-.2 * k, 0], [-.25 * k, .25], [-.2 * k, 2.1], [0, 2.95 + (k - 1) * .6], [.2 * k, 2.1], [.25 * k, .25], [.2 * k, 0]];
-  lie(plate(bladeShape(1.22), .02, mEdge, .01), -.02).position.y = 1.16;       // glowing edge
-  lie(plate(bladeShape(.86), .07, mBlade, .03), -.035).position.y = 1.18;      // golden blade
-  lie(plate([[-.045, 0], [-.03, 1.9], [0, 2.3], [.03, 1.9], [.045, 0]], .02, mEdge, .005), .06).position.y = 1.35;   // fuller
-  lie(cross(.42, .6, .3, .17, .08, mTrim, .02), -.03).position.y = 1.12;       // cross-shaped guard
-  lie(sunburst(.17, .1, 12, mGold, .02, .02), .08).position.y = 1.12;
-  const grip = mesh(new THREE.CylinderGeometry(.055, .06, .62, 8).rotateX(Math.PI / 2), mBronze, 0, 0, -.68), pommel = mesh(new THREE.OctahedronGeometry(.12), mTrim, 0, 0, -.33);
-  sword.add(grip, pommel);
-}
-fuse(sword);
-const bladeGlow = [-1.9, -2.8, -3.7].map(z => { const g = glow(0xffc667, 1.9, .3); g.position.z = z; sword.add(g); return g; });
-angel.add(sword);
-
-/* Shield, carried on his left forearm with its face turned up and outwards */
-const shield = new THREE.Group(); shield.position.set(-1.64, .42, -.82);
-{
-  const outline = k => {
-    const s = new THREE.Shape(); s.moveTo(0, .98 * k);
-    s.quadraticCurveTo(.2 * k, .74 * k, .62 * k, .72 * k); s.quadraticCurveTo(.68 * k, -.35 * k, 0, -1.15 * k);
-    s.quadraticCurveTo(-.68 * k, -.35 * k, -.62 * k, .72 * k); s.quadraticCurveTo(-.2 * k, .74 * k, 0, .98 * k); return s;
-  };
-  const slab = (k, depth, mat, z, bevel) => { const m = new THREE.Mesh(new THREE.ExtrudeGeometry(outline(k), { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 8 }), mat); m.position.z = z; return m; };
-  const tilt = new THREE.Group(); tilt.rotation.x = -1.15; shield.add(tilt);
-  tilt.add(slab(1, .06, mTrim, 0, .03), slab(.84, .02, mWhiteFlat, .08, .01));
-  tilt.add(place(sunburst(.2, .14, 16, mEmblem, .02, .02), 0, .12, .13), place(cross(.62, .42, .92, .14, .05, mEmblem), 0, .12, .14));
-  for (const s of [-1, 1]) for (const [x, y, r, a] of [[.36, .5, .1, 0], [.4, -.12, .09, 1.2], [.25, -.52, .075, 1.8]]) {      // scrollwork
-    const c = mesh(new THREE.TorusGeometry(r, .017, 4, 14, Math.PI * 1.5), mEmblem, s * x, y, .12); c.rotation.z = s > 0 ? a : Math.PI - a; tilt.add(c);
-  }
-  shield.rotation.set(0, .22, .3);
-}
-fuse(shield);
-angel.add(shield);
-
-/* Arms: simple two-bone reach from each shoulder to the sword grip or the shield strap */
+/* Arms: he casts with his bare light. Each arm reaches from shoulder to palm in two bones. */
 const UP = new THREE.Vector3(0, 1, 0), vA = new THREE.Vector3(), vB = new THREE.Vector3(), vE = new THREE.Vector3(), vD = new THREE.Vector3();
 const bone = (top, bottom, mat) => new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, 1, 7).translate(0, .5, 0), mat);
+const mPalm = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
 const arms = [-1, 1].map(side => {
-  const a = { side, upper: bone(.12, .15, mBronze), fore: bone(.1, .17, mGold), elbow: new THREE.Mesh(new THREE.OctahedronGeometry(.18), mTrim), hand: new THREE.Mesh(new THREE.DodecahedronGeometry(.12), mBronze) };
-  angel.add(a.upper, a.fore, a.elbow, a.hand); return a;
+  const hand = new THREE.Group();                        // open gauntlet, fingers spread around the light
+  hand.add(mesh(new THREE.DodecahedronGeometry(.13), mGold));
+  for (let i = -2; i <= 2; i++) {
+    const f = mesh(new THREE.ConeGeometry(.036, .3, 5), mTrim, i * .065, .02, -.2 + Math.abs(i) * .025);
+    f.rotation.set(-Math.PI / 2 + .25, 0, -i * .22); hand.add(f);
+  }
+  fuse(hand); hand.scale.setScalar(1.35);
+  const a = { side, upper: bone(.12, .15, mBronze), fore: bone(.1, .17, mGold), elbow: new THREE.Mesh(new THREE.OctahedronGeometry(.18), mTrim), hand,
+    spark: mesh(new THREE.SphereGeometry(.11, 12, 10), mPalm), light: glow(0xffc667, 1.5, .6), at: new THREE.Vector3(side * 1.2, .1, -1.95) };
+  angel.add(a.upper, a.fore, a.elbow, a.hand, a.spark, a.light); return a;
 });
 function stretch(m, a, b) {
   vD.copy(b).sub(a); const len = vD.length();
   m.position.copy(a); m.scale.y = len; m.quaternion.setFromUnitVectors(UP, vD.divideScalar(len));
 }
-function poseArms() {
+function poseArms(dt, beat, radiant, breath) {
   for (const a of arms) {
+    const cast = a.side === game.side ? Math.min(1, game.swing * 1.7) : 0;       // the casting hand thrusts forward
+    vB.set(a.side * M.lerp(1.2, .72, cast), .1 - beat * .04 + cast * .12, M.lerp(-1.95, -2.85, cast));
+    a.at.lerp(vB, ease(cast ? 38 : 13, dt));
     vA.set(a.side * SHOULDER, .62, 0).multiplyScalar(BULK).applyEuler(body.rotation).add(body.position);
-    if (a.side > 0) vB.set(0, 0, GRIP).applyEuler(sword.rotation).add(sword.position);
-    else vB.copy(shield.position).add(vD.set(.12, -.14, 0));
-    vE.copy(vA).add(vB).multiplyScalar(.5); vE.x += a.side * .22; vE.y -= .08; vE.z += .05;
-    stretch(a.upper, vA, vE); stretch(a.fore, vE, vB); a.elbow.position.copy(vE); a.hand.position.copy(vB);
+    vE.copy(vA).add(a.at).multiplyScalar(.5); vE.x += a.side * M.lerp(.3, .1, cast); vE.y -= .08; vE.z += .05;
+    stretch(a.upper, vA, vE); stretch(a.fore, vE, a.at); a.elbow.position.copy(vE); a.hand.position.copy(a.at);
+    a.hand.rotation.set(cast * .35, a.side * -.15, a.side * .2);
+    a.spark.position.set(a.at.x, a.at.y + .08, a.at.z - .38); a.light.position.copy(a.spark.position);
+    a.spark.scale.setScalar((radiant ? 1.6 : 1) * (1 + cast * .9 + breath * .15));
+    a.light.scale.setScalar((radiant ? 2.5 : 1.5) + cast * 1.5 + breath * .15); a.light.material.opacity = .6 + cast * .4;
   }
 }
 const aura = glow(0xffe2b4, 7, .2); aura.position.y = -.3;
@@ -807,26 +781,41 @@ const BUFFS = {
   dawn:  { name: 'Dawnlight',      color: 0xffd56e, time: 10, text: 'Your light heals twice as deeply' },
   mercy: { name: "Mercy's Reach",  color: 0xa8f0c0, time: 10, text: 'Waves widen and pass through every demon they heal' },
   aegis: { name: 'Aegis of Grace', color: 0x8cc4ff, time: 8,  text: 'Demons that touch your aura are healed' },
-  swift: { name: 'Swift Wings',    color: 0xe2d8ff, time: 10, text: 'Fly and swing faster' },
+  swift: { name: 'Swift Wings',    color: 0xe2d8ff, time: 10, text: 'Fly and cast faster' },
   life:  { name: 'Rekindled Hope', color: 0xffb3c4, time: 0,  text: 'One life restored' },
 };
 const active = kind => game.buffs[kind] > 0;
 
 /* ---------- Waves of light ---------- */
 const waves = [], gifts = [];
-const waveMat = { plain: 0xfff3c0, dawn: 0xffffff, mercy: 0xd2ffdf };
-for (const k in waveMat) waveMat[k] = new THREE.MeshBasicMaterial({ color: waveMat[k], side: THREE.DoubleSide });
+const additive = color => new THREE.MeshBasicMaterial({ color, vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+const SPELL = { plain: [0xfff6d2, 0xffb23a], dawn: [0xffffff, 0xffe2a0], mercy: [0xe2ffea, 0x6fe09a] };      // orb, trail
+for (const k in SPELL) SPELL[k] = { orb: new THREE.MeshBasicMaterial({ color: SPELL[k][0], side: THREE.DoubleSide }), trail: additive(SPELL[k][1]) };
+const orbLightGeo = new THREE.SphereGeometry(.4, 14, 10), ringGeo = new THREE.TorusGeometry(.72, .05, 6, 28).rotateX(Math.PI / 2);
+const trailGeo = new THREE.BufferGeometry();             // a tail that fades to nothing
+trailGeo.setAttribute('position', new THREE.Float32BufferAttribute([-.27, 0, 0, .27, 0, 0, 0, 0, 3.8], 3));
+trailGeo.setAttribute('color', new THREE.Float32BufferAttribute([.55, .55, .55, .55, .55, .55, 0, 0, 0], 3));
+const mGoldRing = new THREE.MeshBasicMaterial({ color: 0xffc84f });
 function fire() {
-  const p = angel.position, dawn = active('dawn'), mercy = active('mercy'), g = new THREE.Group();
-  g.add(new THREE.Mesh(G.wave, mercy ? waveMat.mercy : dawn ? waveMat.dawn : waveMat.plain));
-  const s = glow(mercy ? BUFFS.mercy.color : 0xffc95c, dawn ? 6.5 : 4, dawn ? 1 : .6); s.position.z = -.9; g.add(s);
-  if (dawn) { const echo = new THREE.Mesh(G.wave, mGoldWave); echo.position.z = .55; echo.scale.setScalar(.85); g.add(echo); }
+  const p = angel.position, dawn = active('dawn'), mercy = active('mercy'), g = new THREE.Group(), look = SPELL[mercy ? 'mercy' : dawn ? 'dawn' : 'plain'];
+  game.swing = 1; game.side *= -1;
+  const orb = new THREE.Group(); orb.add(new THREE.Mesh(orbLightGeo, look.orb), new THREE.Mesh(trailGeo, look.trail));
+  if (dawn) { orb.scale.setScalar(1.35); orb.add(new THREE.Mesh(ringGeo, mGoldRing)); }
+  g.add(orb, glow(mercy ? BUFFS.mercy.color : 0xffc95c, dawn ? 6 : 3.6, dawn ? .95 : .75));
+  const wide = mercy ? new THREE.Mesh(G.wave, look.orb) : null;            // Mercy's Reach: the orb opens into a wide wave
+  if (wide) { wide.scale.setScalar(.001); wide.position.z = .8; g.add(wide); }
   g.position.set(p.x, .2, p.z - 1.8); g.scale.setScalar(.8);
   scene.add(g);
-  waves.push({ g, vx: 0, size: 1, mercy, power: dawn ? 2 : 1, touched: new Set() });
-  game.swing = 1; game.side *= -1;
+  waves.push({ g, vx: 0, size: 1, mercy, power: dawn ? 2 : 1, touched: new Set(), orb, wide, base: orb.scale.x, from: game.side * .5 });
 }
-const mGoldWave = new THREE.MeshBasicMaterial({ color: 0xffc84f, side: THREE.DoubleSide });
+function drawSpell(w, dt) {                               // looks only: it leaves the casting hand, then joins its path
+  w.from *= 1 - ease(9, dt);
+  w.orb.position.x = w.g.children[1].position.x = w.from / w.g.scale.x;
+  if (w.wide) {
+    const open = (w.size - 1) / 2; w.wide.position.x = w.orb.position.x; w.wide.scale.setScalar(.35 + open * .65);
+    w.orb.scale.set(w.base * (1 - open * .5) / w.size, 1 - open * .5, 1 - open * .5);
+  }
+}
 function removeWave(i) { const w = waves[i]; scene.remove(w.g); w.g.children[1].material.dispose(); waves.splice(i, 1); }
 
 /* ---------- Blessings adrift in the sky, one emblem each ---------- */
@@ -1255,6 +1244,7 @@ function simulate(dt) {
     }
     q.x += w.vx * dt; q.z -= 62 * dt;
     if (w.mercy) { w.size = Math.min(3, w.size + 4.5 * dt); w.g.scale.set(w.size * .8, .8, .8 + (w.size - 1) * .4); }
+    drawSpell(w, dt);
     let spent = q.z < -80;                     // his light reaches as far as the horizon
     for (const e of enemies) {
       if (spent || e.healed >= 0 || w.touched.has(e)) continue;
@@ -1328,7 +1318,7 @@ function simulate(dt) {
 }
 
 let wingTime = 0;
-const BLADE = C(0xc07818), BLADE_DAWN = C(0xfff6dc), BLADE_GOLD = C(0xe9ae48), EDGE = C(0xffe9a8), HALO = C(0xffd98a), WHITE = C(0xffffff), GLOW_WARM = C(0xffc667), AURA = C(0xffe2b4);
+const PALM = C(0xffe9a8), HALO = C(0xffd98a), WHITE = C(0xffffff), GLOW_WARM = C(0xffc667), AURA = C(0xffe2b4);
 function animateAngel(time, dt, bank) {
   const p = angel.position, radiant = active('dawn');
   wingTime += dt * (active('swift') ? 6.5 : 3.7);
@@ -1342,12 +1332,6 @@ function animateAngel(time, dt, bank) {
   }
   body.position.y = -beat * .05;
   game.swing = Math.max(0, game.swing - dt * 5.5);
-  const sweep = Math.cos(Math.min(1, (1 - game.swing) * 1.15) * Math.PI);
-  const wanted = game.swing > 0 ? sweep * .6 * game.side : -.2;
-  sword.rotation.y += (wanted - sword.rotation.y) * ease(22, dt);
-  sword.rotation.x = .1 + game.swing * .1;
-  sword.rotation.z = sword.rotation.y * -.5;
-  poseArms();
   for (const c of panels) {
     for (let i = 0; i < c.pos.count; i++) {
       const y = -c.pos.getY(i);
@@ -1355,19 +1339,16 @@ function animateAngel(time, dt, bank) {
     }
     c.pos.needsUpdate = true;
   }
-  // Holy light breathes through the armor and flares with each swing
+  // Holy light breathes through the armor and flares with each spell
   const breath = .5 + .5 * Math.sin(time * 1.9);
   mRune.color.copy(RUNE).multiplyScalar(.72 + breath * .2 + game.swing * .3);
   crossGlow.material.opacity = .1 + breath * .1 + game.swing * .25;
   const warm = ease(6, dt);
-  mBlade.color.lerp(radiant ? WHITE : BLADE_GOLD, warm); mEdge.color.lerp(radiant ? WHITE : EDGE, warm);      // Dawnlight: the golden blade turns white
-  mBlade.emissive.lerp(radiant ? BLADE_DAWN : BLADE, warm); aura.material.color.lerp(radiant ? GOLD : AURA, warm);
+  mPalm.color.lerp(radiant ? WHITE : PALM, warm); aura.material.color.lerp(radiant ? GOLD : AURA, warm);      // Dawnlight: the light in his hands turns white
+  for (const a of arms) a.light.material.color.lerp(radiant ? WHITE : GLOW_WARM, warm);
+  poseArms(dt, beat, radiant, breath);
   mHalo.color.lerp(radiant ? WHITE : HALO, warm);
-  mBlade.emissiveIntensity = .4 + breath * .12 + game.swing * .35 + (radiant ? .5 : 0);
-  for (const g of bladeGlow) g.material.color.lerp(radiant ? WHITE : GLOW_WARM, warm);
-  for (const g of bladeGlow) g.material.opacity = .24 + breath * .06 + game.swing * .2 + (radiant ? .3 : 0);
   halo.position.y = 1.16 + breath * .03; halo.rotation.z = time * .06;
-  shield.position.y = .42 - beat * .04;
   aura.material.opacity = radiant ? .7 : .18;
   aura.scale.setScalar(radiant ? 9 : 7);
   angel.visible = !(game.mode === 'play' && game.safe > 0 && game.time > 1.5 && Math.sin(time * 28) > .35);
